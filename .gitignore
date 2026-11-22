@@ -25,3 +25,6 @@ output/*
 # Preserve editable scores and their required presentation settings.
 !output/*.acn.json
 !output/*.acn-layout.json
+
+# Symlink to the score library stored in Dropbox (no trailing slash: git sees a symlink as a file)
+/acn-scores
