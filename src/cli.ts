@@ -9,6 +9,7 @@ import { layoutMusic } from './music-layout.js';
 import { createTextMeasurer } from './text-metrics.js';
 import { renderSvg } from './svg.js';
 import { renderPdf, type PdfPage } from './pdf.js';
+import { layoutCover } from './cover.js';
 import { readMuseScore, importMuseScore, importMuseScoreTitles } from './musescore.js';
 import { parseTime, compareTime, rational } from './score.js';
 
@@ -44,7 +45,7 @@ try {
   --output, -o <file>  Output base: .svg for rendering, .acn.json for import
   --help,   -h         Show this help
 
-A single multipage PDF is generated alongside one SVG per page. Every SVG adds a page suffix to the output base: -page-1.svg, -page-2.svg, etc. The PDF uses the base name. Generated files are overwritten on each run.`);
+A single multipage PDF is generated alongside one SVG per page. When the score layout sets cover.title, the PDF begins with a front cover, which is also written on its own as -cover.svg and -cover.pdf. Every SVG adds a page suffix to the output base: -page-1.svg, -page-2.svg, etc. The PDF uses the base name. Generated files are overwritten on each run.`);
   } else if (values.input) {
     if (values.blank) throw new Error('--blank and --input cannot be combined.');
     const native = await readMuseScore(values.input);
@@ -90,9 +91,21 @@ A single multipage PDF is generated alongside one SVG per page. Every SVG adds a
       await writeFile(pageOutput, svg, 'utf8');
       console.log(`Wrote ${pageOutput}`);
     }
+    // The front cover precedes the music in the full PDF (page 1 of the music
+    // is then a left-hand page). It is also written on its own, e.g. for card stock.
+    if (score && settings.cover.title.trim()) {
+      const cover = layoutCover(settings, createTextMeasurer());
+      const coverSvg = renderSvg(cover, embeddedFontCss(cover));
+      const coverPage = { svg: coverSvg, width: settings.width, height: settings.height };
+      const coverBase = output.slice(0, -4) + '-cover';
+      await writeFile(coverBase + '.svg', coverSvg, 'utf8');
+      await writeFile(coverBase + '.pdf', await renderPdf([coverPage]));
+      console.log(`Wrote ${coverBase}.svg\nWrote ${coverBase}.pdf`);
+      pdfPages.unshift(coverPage);
+    }
     const pdfOutput = output.slice(0, -4) + '.pdf';
     await writeFile(pdfOutput, await renderPdf(pdfPages));
-    console.log(`Wrote ${pdfOutput}`);
+    console.log(`Wrote ${pdfOutput}${pdfPages.length > scenes.length ? ' (cover + music)' : ''}`);
   }
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));

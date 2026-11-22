@@ -64,7 +64,7 @@ test('pitch index policies use one-based page parity and reclaim index space', (
       const expected = policy === 'every' || pageNumber % 2 === (policy === 'odd' ? 1 : 0);
       assert.equal(page.hasPitchIndex, expected);
       assert.equal(page.shapes.filter(s => s.kind === 'ellipse').length, expected ? 21 : 0);
-      const firstNumber = page.shapes.find(s => s.kind === 'text' && /^\d+$/.test(s.text));
+      const firstNumber = page.shapes.find(s => s.role === 'measure-number');
       assert.equal(firstNumber.x, (expected ? 176 : 48) + 12);
       assert.equal(firstNumber.text, String((pageNumber - 1) * 20 + 1));
     }

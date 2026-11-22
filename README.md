@@ -87,6 +87,31 @@ Music pagination is automatic: **`pages` applies only to blank scores and is ign
 
 The initial renderer supports the C3–G+4 tenor range, whole/half-beat dots, sung/rest capsules, word dividers and syllable gaps, lyrics and continuous underscore extensions for sustained syllables, starting measure numbers, rehearsal letters, breath marks (`breathAfter: true` on a sung event), fermatas (`fermata: true`, centered above the capsule), textual directions/dynamics, crescendo/diminuendo hairpins, traditional upper slur/tie arcs, and the source's repeats/endings. A four-dot beat example appears beneath the pitch index for this piece. The companion `.acn-layout.json` supplies all displayed titles; titles appear only on page 1. By default, a word/syllable occupying a two-dot group is centered beneath its own pair, including within a shared capsule, with first-dot centering otherwise. Saved data is validated before rendering. Unsupported subdivisions, multiple lyric verses, or out-of-range pitches fail explicitly. Every lyric starts one pitch space below its own lowest capsule. Sustained syllables and all syllables of a word share a baseline across measures and systems. Unrelated lower notes do not pull other words down. Two-dot note pairs use compact spacing automatically. Geometric and grouping heuristics still need transcriber review; see the prototype notes in `docs/ACN-SPEC.md`.
 
+## Front cover
+
+When a score's `.acn-layout.json` has a `cover` with a nonempty `title`, the PDF `{name}.pdf` begins with a front cover, so page 1 of the music falls on a left-hand page. The cover is also written on its own as `{name}-cover.svg` and `{name}-cover.pdf`, for example for printing on card stock. It renders in a fraction of a second, so it is regenerated on every run rather than cached. The design follows the PowerPoint covers in `docs/examples/covers/`: a small-caps title, the engraved flourish (`assets/cover/flourish.png`, taken from those covers with "AN"/"Oratorio" removed) carrying an article and a blackletter genre word, one to three credits, and script paragraphs. Everything is drawn in one color.
+
+```json
+"cover": {
+  "color": "#92278F",
+  "title": "Magnificat",
+  "subtitle": "",
+  "article": "An",
+  "genre": "Anthem",
+  "credits": [{ "role": "Composed by", "name": "M^r. Howells" }],
+  "imprint": "*Dallas.* Edited and Printed by *M^r P. Russell*\nin …",
+  "edition": "An *Abridged Edition* showing the *Tenor Part*\nwith diverse and sundry portions of other parts meet to deduce reckoning",
+  "dedication": "For the Tenors of the Chancel Choir of *…*\nThis year of our Lord *{year}* {date}",
+  "date": "today"
+}
+```
+
+- **Markup:** `*…*` switches the script paragraphs (and names) to the roman face; `^letters` are superscript (`M^r.` puts the period under the raised r). `\n` breaks lines.
+- **Dates:** `{year}` becomes the year in Roman numerals and `{date}` its liturgical expression, e.g. "on the Saturday" / "in the Twenty-Fifth Week after Pentecost" (with the line break), "on the First Sunday of Advent", or "on the first day of Lent". `date` is `"today"` (the day of rendering) or a fixed `YYYY-MM-DD`. See `src/liturgical.ts`.
+- **Defaults:** `default-layout.json` holds the generic defaults (`article`, `genre`, `edition`). The score's `cover` overlays them field by field. Keep personal text, such as the imprint and dedication, in the score layout, not in this repository.
+- **Layout:** long titles wrap to two balanced lines and then shrink. Long lower text raises the upper part of the cover. Overlong lines scale down to fit.
+- **Fonts:** Baskerville Old Face, Palace Script MT, and Old English Text MT are resolved from installed fonts through Fontconfig, then embedded in the PDF. They are not bundled. The SVG relies on installed fonts.
+
 ## Shared defaults and score overrides
 
 Presentation overrides are **score-wide only** and belong exclusively in `{name}.acn-layout.json`, as a subset of `default-layout.json` settings. `.acn.json` stores musical content and transcription choices, not per-lyric, measure, or system layout exceptions. Deprecated lyric `alignment` and `capsuleGap` fields are rejected.
@@ -193,7 +218,7 @@ ACN should reduce the decoding burden for a singer. The software should therefor
 
 ## Assisted PDF transcription (draft)
 
-The first PDF trial is saved under `scores/Rachmaninov - Bogoroditsye Devo/`. Its `output/bogoroditsye-devo-tenors.acn.json` contains English lyrics and both Tenor lines, with source-reading and review records under `transcription/`. It was transcribed visually by the agent; there is no automatic PDF import command.
+The first PDF trial is saved in the external score library (git-ignored `acn-scores/Rachmaninoff - Bogoroditse Devo/`). Its `output/bogoroditsye-devo-tenors.acn.json` contains English lyrics and both Tenor lines, with source-reading and review records under `transcription/`. It was transcribed visually by the agent; there is no automatic PDF import command.
 
 The saved model now permits `part.additionalVoices`, preserving independent rhythms with common measure timelines. The user's requested display is simultaneous capsules on one pitch grid. Shared-grid rendering aligns independent rhythms, merges coincident unison shapes, and prints matching lyrics once; meter changes are supported with dotted examples below their first measures. The draft preserves 4/4–6/4–4/4, the incomplete opening measure, dynamic text, phrasing, a breath and the final fermata. Fourteen hairpins per voice are saved with visually inferred musical endpoints recorded for review. Tenuto still needs transcription support.
 

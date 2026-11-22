@@ -13,7 +13,7 @@ import { loadLayout } from '../dist/layout-settings.js';
 import { createTextMeasurer } from '../dist/text-metrics.js';
 import { renderSvg } from '../dist/svg.js';
 
-const score = importMuseScore(await readMuseScore('scores/Tallis - If Ye Love Me/input/If Ye Love Me - Tallis - Original.mscz'), 'Tenor');
+const score = importMuseScore(await readMuseScore('tests/fixtures/If Ye Love Me - Tallis - Original.mscz'), 'Tenor');
 score.transcription.beatUnit = rational(1, 4);
 const measureText = createTextMeasurer();
 const settings = parseLayout({});
@@ -166,10 +166,40 @@ test('written-out measures retain source numbers while keeping unique internal o
   const s = small([[[4, 60, 'one']], [[4, 62, 'two']], [[4, 60, 'one']]]);
   s.part.measures.forEach((m, i) => { m.sourceNumber = [14, 15, 14][i]; });
   const pages = draw(s, { ...settings, musicMeasuresPerSystem: 1 });
-  assert.deepEqual(shapes(pages).filter(s => s.role === 'measure-number').map(s => s.text), ['14', '15', '14']);
+  assert.deepEqual(shapes(pages).filter(s => s.role === 'measure-number').map(s => s.text), ['14', '15', "14'"]);
   assert.ok(!shapes(pages).some(s => ['repeat-dot', 'repeat-ending', 'ending-label'].includes(s.role)));
   s.part.measures[2].sourceNumber = 0;
   assert.throws(() => draw(s), /source number/);
+});
+
+test('same-pitch half beats within a word need only hyphen clearance beyond a word pair (Star Carol m6 Beth-le, m8 low-ly)', () => {
+  const s = small([[[0.5, 55, 'Beth', 'begin'], [0.5, 55, 'le', 'middle'], [0.5, 60, 'boy'], [0.5, 60, 'is'], [2, 52, 'hem,', 'end']]]);
+  const dots = shapes(draw(s)).filter(isDot), x = id => Number(dots.find(d => d.eventId === id).d.split(' ')[1]);
+  const inset = text => measureText(text, settings.lyricSize, settings.sansSerifFont, settings.lyricFontWeight) / 2;
+  const hyphen = measureText('-', settings.lyricSize, settings.sansSerifFont, settings.lyricFontWeight);
+  const word = x('m1e4') - x('m1e3') - inset('boy') - inset('is');
+  const syllable = x('m1e2') - x('m1e1') - inset('Beth') - inset('le');
+  // A word pair has 12 units of divider clearance; a syllable pair has the hyphen plus 5 on each side.
+  assert.ok(Math.abs(syllable - word - (hyphen - 2)) < 1e-6, `${syllable} vs ${word}`);
+  const text = shapes(draw(s)).filter(t => ['lyric', 'lyric-hyphen'].includes(t.role) && ['m1e1', 'm1e2'].includes(t.eventId)).sort((a, b) => a.x - b.x);
+  const w = t => measureText(t.text, settings.lyricSize, settings.sansSerifFont, settings.lyricFontWeight);
+  assert.ok(Math.abs((text[1].x - text[0].x - w(text[0])) - (text[2].x - text[1].x - w(text[1]))) < 1e-6, 'hyphen centered between syllables');
+});
+
+test('rehearsal letters share one row with following text directions on a common baseline (Star Carol A)', () => {
+  const s = small([[[4, 60]], [[4, 60]]]);
+  s.part.measures[1].directions = [
+    { kind: 'expression', text: 'Refrain – all voices', onset: rational(0) },
+    { kind: 'rehearsal', text: 'A', onset: rational(0) },
+  ];
+  const all = shapes(draw(s, { ...settings, musicMeasuresPerSystem: 2 }));
+  const letter = all.find(x => x.role === 'rehearsal'), text = all.find(x => x.role === 'expression');
+  const box = all.find(x => x.role === 'rehearsal-box');
+  assert.ok(box && box.radius > 0 && box.stroke && box.width >= box.height, 'letter is framed in a rounded square');
+  assert.ok(Math.abs(box.x + box.width / 2 - letter.x) < 1e-9 && Math.abs(box.y + box.height / 2 - letter.y) < 1e-9, 'letter centered in its frame');
+  assert.ok(box.y + box.height < Math.min(...all.filter(x => x.role === 'barline').map(x => x.y1)), 'frame clears the staff');
+  assert.ok(text.x >= box.x + box.width + 12 - 1e-9, 'text follows the frame horizontally');
+  assert.ok(Math.abs((text.y + text.size * 0.35) - (letter.y + letter.size * 0.35)) < 1e-9, 'shared baseline');
 });
 
 test('rehearsal letters copied by unfolded repeats get a prime across pages without changing source text', () => {
@@ -258,7 +288,8 @@ test('all syllables of a word share a baseline across measures and pages', () =>
     ['s3-v1-m18-e2', 's3-v1-m18-e3', 's3-v1-m19-e1'],
   ]) {
     const text = ids.map(id => all.find(s => s.role === 'lyric' && s.eventId === id));
-    assert.ok(text.every(s => s.y === text[0].y));
+    // A word may cross a system break; compare baselines relative to each staff.
+    assert.ok(text.every(s => (s.y - text[0].y) % settings.systemStep === 0), JSON.stringify(text.map(s => [s.text, s.y])));
     for (const hyphen of all.filter(s => s.role === 'lyric-hyphen' && ids.includes(s.eventId))) assert.equal(hyphen.y, text[0].y);
   }
   const s = small([[[2, 67, 'sing'], [2, 60, 'for', 'begin']], [[2, 48, 'ev', 'middle'], [2, 55, 'er', 'end']]]);
@@ -278,7 +309,7 @@ test('two-dot capsules across barlines tighten only as far as lyrics allow', () 
     const a = all.find(s => isDot(s) && s.eventId === 'm1e2');
     const b = all.find(s => isDot(s) && s.eventId === 'm2e1');
     const width = text => measureText(text, p.lyricSize, p.sansSerifFont, p.lyricFontWeight);
-    const required = Math.max(2 * p.beatSpacing, (width(left) + width(right)) / 2 + width('-') + 16);
+    const required = Math.max(p.beatSpacing + 2 * p.wordDividerPadding, (width(left) + width(right)) / 2 + width('-') + 10);
     assert.ok(Math.abs(b.x - a.x - required) < 1e-8, 'pair keeps only the rhythmic/lyric clearance it needs');
     const bar = all.find(s => s.role === 'barline' && s.x1 > a.x && s.x1 < b.x);
     assert.ok(Math.abs(bar.x1 - (a.x + b.x) / 2) < 1e-8, 'barline stays centered');
@@ -353,7 +384,9 @@ test('score identity, event IDs, and absolute measure numbers do not affect engr
   }
   const engraving = pages => pages.map(({ title, description, shapes, ...page }) => ({
     ...page,
-    shapes: shapes.map(({ eventId, ...shape }) => shape.role === 'measure-number' ? { ...shape, text: 'number' } : shape),
+    // Number text (and the width of any white backing behind it) may differ.
+    shapes: shapes.map(({ eventId, ...shape }) => shape.role === 'measure-number' ? { ...shape, text: 'number' }
+      : shape.role === 'measure-number-background' ? { ...shape, x: 'number', width: 'number' } : shape),
   }));
   assert.deepEqual(engraving(draw(renamed)), engraving(draw()));
 });
@@ -870,4 +903,89 @@ test('shared divisi hairpins merge as complete wedges after independent arc clea
   assert.equal((lines[0].y1 + lines[1].y1)/2, boxes[0].y + boxes[0].height/2);
   assert.equal((lines[0].y2 + lines[1].y2)/2, boxes[0].y + boxes[0].height/2);
   assert.equal(JSON.stringify(s), original);
+});
+
+test('opening whole-measure rests condense to one dot with a beat count; later rests stay full (Star Carol m1-4)', () => {
+  const s = small([[[4, null]], [[4, null]], [[2, 60, 'sing'], [2, 62, 'now']], [[4, null]], [[4, 60, 'end']]]);
+  s.transcription.beatUnit = rational(1, 8);
+  const all = shapes(draw(s, { ...settings, musicMeasuresPerSystem: 5 }));
+  assert.deepEqual(all.filter(x => x.role === 'rest-count').map(x => x.text), ['× 8', '× 8']);
+  assert.equal(all.filter(x => x.role === 'capsule-condensed-rest').length, 2);
+  for (const id of ['m1e1', 'm2e1']) assert.equal(all.filter(x => x.role === 'rest-dot' && x.eventId === id).length, 1);
+  assert.equal(all.filter(x => x.role === 'rest-dot' && x.eventId === 'm4e1').length, 8, 'a whole rest after singing begins keeps every beat');
+  // Skip the pitch-index edge; the remaining barlines bound measures 1-5.
+  const bars = [...new Set(all.filter(x => x.role === 'barline').map(x => x.x1))].sort((a, b) => a - b).slice(1);
+  const widths = bars.slice(1).map((x, i) => x - bars[i]);
+  assert.ok(widths[0] < widths[3] / 2, `condensed measure ${widths[0]} is much narrower than a full rest ${widths[3]}`);
+});
+
+test('second-system opening marks drop below the pitch-index time signature with white backing (Star Carol m6)', () => {
+  const s = small([[[4, 60, 'one']], [[4, 60, 'two']], [[4, 60, 'three']]]);
+  s.part.measures[1].directions = [{ kind: 'rehearsal', text: 'B', onset: rational(0) }, { kind: 'expression', text: 'lightly', onset: rational(0) }];
+  const p = { ...settings, musicMeasuresPerSystem: 1 };
+  const all = draw(s, p)[0].shapes;
+  const meter = all.find(x => x.role === 'beat-example');
+  const meterBottom = Math.max(...meter.d.match(/-?\d+(?:\.\d+)?/g).map(Number).filter((_, i) => i % 2 === 1)) + 2;
+  const numbers = all.filter(x => x.role === 'measure-number');
+  const second = numbers.find(x => x.text === '2');
+  for (const mark of [second, all.find(x => x.role === 'rehearsal-box'), all.find(x => x.role === 'expression')]) {
+    const top = mark.kind === 'rect' ? mark.y : mark.y - mark.size / 2;
+    assert.ok(top >= meterBottom, `${mark.role} clears the time signature`);
+  }
+  for (const role of ['measure-number-background', 'expression-background']) assert.ok(all.some(x => x.role === role), role);
+  const backed = all.filter(x => x.role === 'measure-number-background');
+  assert.equal(backed.length, 1, 'only the second system is lowered');
+  assert.ok(backed[0].y < second.y && backed[0].y + backed[0].height > second.y, 'backing sits behind the lowered number');
+});
+
+test('page numbers start on page 2: even pages upper right, odd pages upper left', () => {
+  const s = small([[[4, 60, 'one']], [[4, 60, 'two']], [[4, 60, 'three']], [[4, 60, 'four']]]);
+  const p = { ...settings, systems: 1, musicMeasuresPerSystem: 1, centerTitle: 'Title' };
+  const pages = draw(s, p);
+  assert.equal(pages.length, 4);
+  assert.ok(!pages[0].shapes.some(x => x.role === 'page-number'), 'page 1 is unnumbered');
+  for (const [i, page] of pages.slice(1).entries()) {
+    const n = i + 2, number = page.shapes.filter(x => x.role === 'page-number');
+    assert.equal(number.length, 1);
+    assert.equal(number[0].text, String(n));
+    if (n % 2 === 0) assert.ok(number[0].anchor === 'end' && number[0].x === p.width - p.margin, `page ${n} upper right`);
+    else assert.ok(number[0].anchor === 'start' && number[0].x === p.margin, `page ${n} upper left`);
+    assert.ok(number[0].y < p.top - p.measureNumberGap - p.measureNumberSize, 'above the first staff and its measure number');
+  }
+});
+
+test('unfolded repeats reuse original measure numbers with one prime per later instance (Tallis 14-25, Star Carol 5-23)', () => {
+  const s = small([[[4, 60, 'a']], [[4, 62, 'b']], [[4, 62, 'b']], [[4, 62, 'b']], [[4, 64, 'c']]]);
+  s.part.measures[2].repeatOf = 2;
+  s.part.measures[3].repeatOf = 3;
+  for (const m of s.part.measures) m.directions = [{ kind: 'rehearsal', text: 'K', onset: rational(0) }];
+  const all = shapes(draw(s, { ...settings, musicMeasuresPerSystem: 1 }));
+  assert.deepEqual(all.filter(x => x.role === 'measure-number').map(x => x.text), ['1', '2', "2'", "2''", '3'], 'later measures resume the original numbering');
+  assert.deepEqual(all.filter(x => x.role === 'rehearsal').map(x => x.text), ['K', 'K', "K'", "K''", 'K'], 'rehearsal letters take the same primes');
+});
+
+test('a system-opening dynamic does not displace the measure number, which paints above it (Star Carol m11)', () => {
+  const s = small([[[4, 67, 'a']], [[4, 67, 'b']]]);
+  s.part.measures[1].directions = [{ kind: 'dynamic', onset: rational(0), text: 'p' }];
+  const p = { ...settings, musicMeasuresPerSystem: 1 };
+  const page = draw(s, p)[0];
+  const numbers = page.shapes.filter(x => x.role === 'measure-number');
+  const second = numbers.find(x => x.text === '2');
+  assert.equal(second.x, p.margin + p.measureNumberInset, 'number keeps its usual position');
+  const plain = draw(small([[[4, 67, 'a']], [[4, 67, 'b']]]), p)[0].shapes.find(x => x.role === 'measure-number' && x.text === '2');
+  assert.equal(second.y, plain.y, 'number is not lifted either');
+  const dynamicIndex = Math.max(...page.shapes.flatMap((x, i) => x.role?.startsWith('dynamic') ? [i] : []));
+  assert.ok(dynamicIndex >= 0 && page.shapes.indexOf(second) > dynamicIndex, 'number is drawn after the dynamic');
+});
+
+test('expression text moves right of a dynamic it would bump into and paints in front of it (Star Carol 11\')', () => {
+  const s = small([[[4, 67, 'a']], [[4, 67, 'b']]]);
+  s.part.measures[1].directions = [{ kind: 'dynamic', onset: rational(0), text: 'p' }, { kind: 'expression', text: 'lightly', onset: rational(0) }];
+  const page = draw(s, { ...settings, musicMeasuresPerSystem: 2 })[0];
+  const text = page.shapes.find(x => x.role === 'expression');
+  const backing = page.shapes.find(x => x.role === 'dynamic-background');
+  const overlapsVertically = backing.y < text.y + text.size / 2 && backing.y + backing.height > text.y - text.size / 2;
+  assert.ok(!overlapsVertically || text.x >= backing.x + backing.width, 'text starts after the dynamic');
+  const last = i => Math.max(...page.shapes.flatMap((x, j) => i(x) ? [j] : []));
+  assert.ok(page.shapes.indexOf(text) > last(x => x.role?.startsWith('dynamic')), 'text is drawn after the dynamic');
 });

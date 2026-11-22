@@ -60,6 +60,7 @@ This is a fundamental semantic distinction and should remain visually immediate.
 - Vertical lines must be distinguished by function: **measure bars** work as in traditional notation, **white internal dividers** group rest beats, and **dark gray internal lines** mark lyric word boundaries. The earlier generic break-indicator rule is withdrawn; do not interpret every vertical line as a measure bar or assign it an articulation or breath meaning.
 - When a single-pitch capsule contains two lyric words, a **dark gray vertical line inside the capsule** marks where the word break occurs. Reference example: PDF page 3, **measure 56**, between “thanks” and “be”.
 - Leave extra space on both sides of a gray word divider, as between “love” and “me” in Tallis measure 2. The renderer's provisional `wordDividerPadding` default adds 4 SVG units per side before system justification; this adds no musical time.
+- Same-pitch notes within one word (a single capsule split by a hyphen) stay as compact as same-pitch notes split by a word divider. Their anchor dots are separated by half of each syllable's width plus the hyphen width and 5 SVG units of clearance on each side. The hyphen is centered between the two syllables. When rhythm rather than text sets the spacing, the extra dot gap is the same as for a word divider (`2 × wordDividerPadding`), not a full beat. The same hyphen clearance applies when the word crosses a barline. This is a general rule, illustrated by Star Carol measure 6 (“Beth-le-”) and measure 8 (“low-ly”).
 - When a word boundary coincides with a measure boundary, the barline serves as the word separator: omit the additional gray divider and its extra padding. Example: “and”/“I” across Tallis measures 5–6. The same-pitch capsule remains connected through the barline.
 - Adjacent centered words should have comparable readable spacing, as “keep”/“my” in Tallis measure 3 compared with “love”/“me” in measure 2. When reserving room within a capsule, use the neighboring half-word widths and count divider clearance only once.
 - A **gap between sung dots within a single-pitch capsule** can indicate a boundary between syllables of the same word. This gap is **not a rest**. Reference example: PDF page 4, **measure 73**, between “Je” and “sus”. **Provisional sizing rule:** leave the space that one dot would occupy between the surrounding two dots, as though one dot position were omitted. This visual gap does not add a beat or rest.
@@ -221,6 +222,27 @@ Full dots represent whole beats using the transcriber's chosen beat unit. At eve
 - In measure 29, the rest begins on beat 3 and crosses the half-measure boundary. Its white divider falls **between measure beats 4 and 5**, after the capsule's first two rest dots. The divider follows the measure's beat grouping, rather than counting four rest dots from the start of the capsule.
 - **Pending revision:** This grouping rule must be revisited for scores "in 3" rather than "in 4." Do not assume groups of four apply to every meter.
 
+### Measure numbers in unfolded repeats — confirmed
+
+- Written-out repeats keep the original score's measure numbers in sync. A measure copied by unfolding (`repeatOf`) displays its original's number with **one prime per earlier instance**: the second instance is `14'`, the third `14''`, and so on. Later measures resume the original numbering: the highest original number shown so far, plus one. An explicit `sourceNumber` overrides the derived number and is primed the same way. Internal `number` values remain unique and consecutive. Examples: Tallis 14'–25' then 27; Star Carol 5'–23'.
+
+### Page numbers — confirmed
+
+- Page 1 is always printed on a left-hand page and is not numbered. From page 2 on, every page is numbered at its outer top corner: **even pages upper right, odd pages upper left**. Current geometry is provisional: 14pt serif, centered 28 units from the top edge, aligned to the page margin.
+
+### Second system below a pitch index — confirmed
+
+- A dynamic at the start of a system does not displace that system's measure number. The number stays in its usual position and is painted above the dynamic and other marks. Reference example: Star Carol measure 11 (*p*). Hairpins, fermatas, and upper arcs still push the number aside.
+- Tempo and expression text that would bump into a dynamic moves right, just past it, and is painted in front of dynamics. Reference example: Star Carol measure 11' ("lightly" beside *p*).
+
+- On a page with a pitch index, the time signature below the index hangs into the space above the second system. The second system's opening measure number and any other above-staff marks in its first measure (rehearsal letter, tempo/expression text, metronome capsule) are lowered together, just enough to clear it. Lowered text gets the same translucent white backing as lyrics, so it reads over the staff lines. Reference example: Star Carol tenor, measure 6.
+
+### Condensed opening rests — confirmed
+
+- **Only at the beginning of a score**, each whole-measure rest before the first sung note is drawn as its own slightly taller capsule (capsule height + 4) holding **one white dot followed by "× n"**, where *n* is the measure's beat count (e.g. "× 8" in an 8-beat measure). This lets those measures be much narrower. Reference example: Star Carol tenor, measures 1–4 with eighth-note beats.
+- Each condensed measure keeps its own capsule; capsules do not join across barlines. Its share of the line's extra width is that of a single beat.
+- Whole-measure rests after singing begins, and partial-measure rests anywhere, keep every rest dot and the white dividers above. Divisi (shared-grid) scores are not condensed yet.
+
 ### To specify
 
 1. How is the transcriber's chosen beat unit recorded, and may it change within a score?
@@ -357,9 +379,9 @@ The working Tallis score has a breath after “er,” in measure 13.
 ### Rehearsal markers — confirmed
 
 - Rehearsal markers from the score used by the conductor may optionally be included in the ACN part.
-- They appear as **large letters** or **circled numbers**, matching the rehearsal identifiers in the conductor's score.
+- They use the rehearsal identifiers in the conductor's score (letters or numbers). Every rehearsal marker is drawn inside a **rounded square**, regardless of how the source score frames or styles it (boxed, circled, or unframed). The square grows horizontally only when the identifier is wider than it (for example `A'`). Provisional geometry: 24-unit square, 4-unit corner radius, 1.2-unit black stroke, white fill, identifier centered at 20-unit size. The row holding a framed letter sits 4 units higher so the frame clears the staff.
 - They are placed **above and near the beginning of the corresponding measures**.
-- When a rehearsal letter is repeated by unfolding a repeat, append a **single quote** (prime), for example `C'`. The original occurrence retains its original letter. Copied measures carry semantic `repeatOf` provenance; the renderer adds the prime without changing the saved direction text. Reusing a letter elsewhere does not by itself indicate an unfolded repeat.
+- When a rehearsal letter is repeated by unfolding a repeat, append the same primes as its measure number (below): `C'` on the second instance, `C''` on the third, and so on. The original occurrence retains its original letter. Copied measures carry semantic `repeatOf` provenance; the renderer adds the prime without changing the saved direction text. Reusing a letter elsewhere does not by itself indicate an unfolded repeat.
 
 ### Working principle
 
@@ -368,7 +390,7 @@ Do not redesign conventional markings that are already accessible and unambiguou
 ### To specify
 
 - exact alignment and gap above the target dot for dynamics, and square-background size and padding;
-- exact size, alignment, and vertical offset for rehearsal markers;
+- final size, alignment, and vertical offset for framed rehearsal markers (current values are provisional);
 - exact horizontal anchoring and vertical offset above the staff for tempo and expression text;
 - precedence/collision rules among these labels;
 - which native MuseScore text/direction categories should be imported.
@@ -432,7 +454,7 @@ The Tallis tenor renderer implements confirmed rules with the following **implem
 - End padding is measured from the innermost stroke of a final, double, or repeat barline, so compound barlines do not consume the capsule’s end clearance. These rules give held-note measures room without disproportionate word spacing in neighboring measures (review example: measures 36–39).
 - Lyrics begin one pitch space below the lowest capsule in their own sung sequence. Syllables belonging to the same word then share the lowest required baseline, including continuations across systems/pages. Unrelated words do not inherit another word’s height. Vertical pagination uses these final lyric positions. Notes without new lyric text continue the previous syllable until a rest, new syllable, or repeat boundary. General phrase-level smoothing beyond word alignment remains a transcriber judgment; no fixed threshold for it has been established.
 - Capsule height 14 (matching the two-semitone distance between adjacent lines), dot radius 3.8, capsule end padding 10 (from the full-dot edge), beat spacing 18, lyric size 14, lyric font weight 500 (Roboto Medium, using a real intermediate weight), lyric gap 14 (one pitch-line space at the default staff spacing), and lyric background opacity 0.85 are editable defaults in SVG units. Baseline, padding, and lyric-extension placement algorithms remain provisional. Sustained syllables use continuous vector underscore lines with translucent white backgrounds; ordinary syllable separators use a single hyphen.
-- Capsules are painted over pitch lines; black measure bars are painted over capsules. Conventional two-pass repeat bars, double/final bars, and numbered ending brackets use provisional geometry. Final barlines match the reference PDF’s ending on page 4: a thin stroke followed by a stroke six times as thick, with stroke centers nine thin-stroke widths apart. The thick stroke’s outer edge aligns with the staff end. These proportions scale with `barLineWidth`; at the default 0.8, the thick stroke is 4.8 SVG units and center spacing is 7.2. The reference’s vector strokes measure 0.5 and 3 PDF points with 4.5 points between centers. Textual dynamics have opaque square backgrounds; tempo/expression and rehearsal text go above the staff. General collision avoidance for dense combinations of directions/endings remains future work.
+- Capsules are painted over pitch lines; black measure bars are painted over capsules. Conventional two-pass repeat bars, double/final bars, and numbered ending brackets use provisional geometry. Final barlines match the reference PDF’s ending on page 4: a thin stroke followed by a stroke six times as thick, with stroke centers nine thin-stroke widths apart. The thick stroke’s outer edge aligns with the staff end. These proportions scale with `barLineWidth`; at the default 0.8, the thick stroke is 4.8 SVG units and center spacing is 7.2. The reference’s vector strokes measure 0.5 and 3 PDF points with 4.5 points between centers. Textual dynamics have opaque square backgrounds; tempo/expression and rehearsal text go above the staff. A rehearsal letter and the textual tempo/expression marks of the same measure share one row, saving vertical space: the letter comes first, followed by the text on a common baseline with 12 SVG units between items (Star Carol rehearsal A, “Refrain – all voices”). Metronome capsules away from the opening pitch index take their own row. General collision avoidance for dense combinations of directions/endings remains future work.
 - The beat-example capsule repeats with each displayed pitch index. This renderer supports changing meters with 1–16 whole ACN beats per measure, and event durations/onsets in whole or half beats. It rejects unsupported subdivisions, multiple lyric verses, and pitches outside C3–G+4. An entirely silent score needs a rest-position rule and is not rendered yet.
 - Output page count is derived from the music, as requested by the user. `pages` applies only to blank scores. Staff count and spacing remain configurable, with only needed systems drawn on the last page.
 
@@ -442,7 +464,7 @@ Beat-count annotations and automatic source system-break handling are not yet im
 
 ### Tallis repeat transcription
 
-The user requested writing out the repeat rather than displaying repeat signs. The working Tallis score follows source measures 1–26, then 14–25, then the second ending at 27: 39 measures in performance order. Number the unfolded measures consecutively 1–39: the second pass starts at 27, and the final second-ending measure is 39. This supersedes the initial duplicated source-number display. Rehearsal letters are retained. This is a piece-specific transcription choice, not a change to the native importer’s repeat preservation.
+The user requested writing out the repeat rather than displaying repeat signs. The working Tallis score follows source measures 1–26, then 14–25, then the second ending at 27: 39 measures in performance order. Unfolded measures display the original measure numbers, primed by instance: 1–26, then 14'–25', then 27. (This supersedes the earlier consecutive 1–39 display; internal `number` values stay unique and consecutive.) Rehearsal letters are retained. This is a piece-specific transcription choice, not a change to the native importer’s repeat preservation.
 
 ### Fermatas — confirmed
 

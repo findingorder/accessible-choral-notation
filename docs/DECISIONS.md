@@ -159,3 +159,22 @@ This file records decisions already made so future work does not repeatedly reop
 ## D-027 — Eighth-note ACN beats for Rachmaninov
 
 **Decision:** Use `transcription.beatUnit = 1/8` for this score. Its 4/4 measures have eight ACN beats and its 6/4 measures twelve. Preserve all original durations, onsets, and meters. The incomplete opening still has its actual duration, while its index displays the full eight-dot signature. This supersedes the earlier four/six-dot choice for this transcription.
+
+## D-028 — Unfolded repeats keep original measure numbers with primes
+
+**Decision:** Measures copied by unfolding a repeat display their original measure numbers, primed per instance (`14`, `14'`, `14''`). Measures after the repeat resume the original numbering. Rehearsal letters take the same primes. This supersedes the consecutive display numbering previously used for Tallis, and extends D-017.
+
+**Consequence:** The renderer derives display labels from `repeatOf` provenance (or an explicit `sourceNumber`), without editing saved scores. Internal measure `number` values remain unique and consecutive.
+
+## D-029 — Generated front covers
+
+**Decision:** Generate the front cover from the score's `.acn-layout.json` `cover` settings (text and one color), reproducing the user's PowerPoint cover template instead of composing each cover by hand.
+
+**Consequence:** The full PDF starts with the cover page, followed by the music; the cover is also written as a standalone SVG/PDF. Generic defaults live in `default-layout.json`; personal text stays in the score layout. The flourish is a bundled indexed PNG recolored by palette. Cover fonts come from the user's installed fonts and are embedded in the PDF, not committed. Geometry is provisional.
+
+## D-030 — Liturgical dates on covers
+
+**Decision:** Cover dates are calculated, in the user's style after the 1979 Book of Common Prayer seasons. Weeks begin on Sunday; "the Nth Week after Epiphany/Pentecost" begins on the Nth Sunday after it; the weeks before Ash Wednesday and Advent are the "Last Week after …"; Ash Wednesday is "the first day of Lent". Easter uses the Gregorian computus.
+
+**Consequence:** These rules reproduce every dated example cover from its save date. The Thou Art Holy cover's "Seventeenth Week after Trinity" matches the 17th week after **Pentecost** (the 16th after Trinity), so counting is from Pentecost. Names for Advent, the Twelve Days of Christmas, Epiphany, Holy Week, Easter, Ascension, Pentecost week, and Trinity Sunday are provisional until the user confirms them. `{date}` defaults to the day of rendering; a fixed `date` keeps a cover stable.
+

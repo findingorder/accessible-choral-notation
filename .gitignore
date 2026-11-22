@@ -25,3 +25,6 @@ output/*
 # Preserve editable scores and their required presentation settings.
 !output/*.acn.json
 !output/*.acn-layout.json
+
+# Local link to the score library (Dropbox); not part of the repository.
+acn-scores

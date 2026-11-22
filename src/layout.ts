@@ -7,6 +7,7 @@ export type Shape = (
   | { kind: 'ellipse'; x: number; y: number; rx: number; ry: number; fill?: string; stroke?: string }
   | { kind: 'text'; x: number; y: number; text: string; size: number; fontFamily?: string; anchor?: 'start' | 'middle' | 'end'; italic?: boolean; bold?: boolean; fontWeight?: number; fill?: string }
   | { kind: 'path'; d: string; fill: string }
+  | { kind: 'image'; x: number; y: number; width: number; height: number; href: string }
 ) & { role?: string; eventId?: string; hairpinId?: string; measureNumber?: number };
 
 export interface PageScene {
@@ -21,8 +22,10 @@ export interface PageScene {
 }
 
 export const blankPageDefaults = defaultLayout;
+/** Page numbers sit in the top margin; provisional geometry. */
+const pageNumberY = 28, pageNumberSize = 14;
 
-export interface SystemPlan { top?: number; right?: number; measures: { number: number; width: number }[] }
+export interface SystemPlan { top?: number; right?: number; measures: { number: number; label?: string; width: number }[] }
 
 export function layoutBlankPage(p: LayoutSettings = defaultLayout, pageNumber = 1, plans?: SystemPlan[]): PageScene {
   if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > p.pages) throw new Error('Page number is outside the configured page range.');
@@ -43,6 +46,13 @@ export function layoutBlankPage(p: LayoutSettings = defaultLayout, pageNumber = 
     }
     if (p.centerSubtitle) shapes.push({ kind: 'text', text: p.centerSubtitle, x: p.width / 2, y: titleY + 18, size: 16, fontFamily: p.serifFont });
   }
+  // Page 1 is printed on a left-hand page, so later even pages fall on the
+  // right and odd pages on the left: number each page at its outer corner.
+  if (pageNumber > 1) {
+    const even = pageNumber % 2 === 0;
+    shapes.push({ kind: 'text', text: String(pageNumber), x: even ? p.width - p.margin : p.margin, y: pageNumberY, size: pageNumberSize,
+      fontFamily: p.serifFont, anchor: even ? 'end' : 'start', role: 'page-number' });
+  }
   const staffHeight = (tenorRange.high - tenorRange.low) * p.semitoneStep;
   for (let system = 0; system < (plans?.length ?? p.systems); system++) {
     const top = plans?.[system].top ?? pageTop + system * p.systemStep;
@@ -56,13 +66,13 @@ export function layoutBlankPage(p: LayoutSettings = defaultLayout, pageNumber = 
     }
     const musicLeft = p.margin + (system === 0 && hasPitchIndex ? p.guideWidth : 0);
     const measureWidth = (p.width - p.margin - musicLeft) / p.measuresPerSystem;
-    const measures = plans?.[system].measures ?? Array.from({ length: p.measuresPerSystem }, (_, i) => ({ number: ((pageNumber - 1) * p.systems + system) * p.measuresPerSystem + i + 1, width: measureWidth }));
+    const measures: SystemPlan["measures"] = plans?.[system].measures ?? Array.from({ length: p.measuresPerSystem }, (_, i) => ({ number: ((pageNumber - 1) * p.systems + system) * p.measuresPerSystem + i + 1, width: measureWidth }));
     let boundaryX = musicLeft;
     for (let boundary = 0; boundary <= measures.length; boundary++) {
       shapes.push({ kind: 'line', x1: boundaryX, y1: top, x2: boundaryX, y2: top + staffHeight, color: '#000000', width: p.barLineWidth, role: 'barline' });
       if (boundary < measures.length) boundaryX += measures[boundary].width;
     }
-    shapes.push({ kind: 'text', x: musicLeft + p.measureNumberInset, y: top - p.measureNumberGap, text: String(measures[0].number), size: p.measureNumberSize, fontFamily: p.serifFont, role: 'measure-number' });
+    shapes.push({ kind: 'text', x: musicLeft + p.measureNumberInset, y: top - p.measureNumberGap, text: measures[0].label ?? String(measures[0].number), size: p.measureNumberSize, fontFamily: p.serifFont, role: 'measure-number' });
     if (system !== 0 || !hasPitchIndex) continue;
     shapes.push({ kind: 'line', x1: p.margin, y1: top, x2: p.margin, y2: top + staffHeight, color: '#000000', width: p.barLineWidth });
     // Two staggered columns keep neighboring semitone labels distinct.

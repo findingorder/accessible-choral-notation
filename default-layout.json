@@ -37,5 +37,10 @@
   "measureStartPadding": 12,
   "musicMeasuresPerSystem": "auto",
   "measureEndPadding": 12,
-  "wordDividerPadding": 4
+  "wordDividerPadding": 4,
+  "cover": {
+    "article": "An",
+    "genre": "Anthem",
+    "edition": "An *Abridged Edition* showing the *Tenor Part*\nwith diverse and sundry portions of other parts meet to deduce reckoning"
+  }
 }

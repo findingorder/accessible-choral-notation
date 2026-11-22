@@ -1,5 +1,46 @@
 import type { LineColorMode, NoteColorMode } from './pitch.js';
 
+/** Front cover text and color; a cover is generated when `title` is nonempty. */
+export interface CoverSettings {
+  color: string; title: string; subtitle: string; article: string; genre: string;
+  credits: { role: string; name: string }[];
+  imprint: string; edition: string; dedication: string;
+  /** Date for {year}/{date} in the cover text: "today" or YYYY-MM-DD. */
+  date: string;
+}
+export const defaultCover: CoverSettings = {
+  color: '#000000', title: '', subtitle: '', article: 'An', genre: 'Anthem', credits: [],
+  imprint: '', edition: '', dedication: '', date: 'today',
+};
+const coverTextKeys = ['title', 'subtitle', 'article', 'genre', 'imprint', 'edition', 'dedication'] as const;
+
+function parseCover(value: unknown, defaults: CoverSettings): CoverSettings {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Layout setting cover must be an object.');
+  const result: CoverSettings = { ...defaults, credits: [...defaults.credits] };
+  for (const [key, item] of Object.entries(value)) {
+    if (key === 'color') {
+      if (typeof item !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(item)) throw new Error('Cover color must be a #RRGGBB hex string.');
+      result.color = item;
+    } else if (key === 'date') {
+      const parts = typeof item === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(item) : null;
+      const valid = parts && new Date(Date.UTC(+parts[1], +parts[2] - 1, +parts[3])).getUTCDate() === +parts[3] && +parts[2] >= 1 && +parts[2] <= 12;
+      if (item !== 'today' && !valid) throw new Error('Cover date must be "today" or a YYYY-MM-DD date.');
+      result.date = item as string;
+    } else if (key === 'credits') {
+      if (!Array.isArray(item) || item.length > 3 || !item.every(c => c && typeof c === 'object' && !Array.isArray(c) &&
+          Object.keys(c).every(k => k === 'role' || k === 'name') && typeof c.role === 'string' && typeof c.name === 'string' && c.name.trim())) {
+        throw new Error('Cover credits must be a list of up to three {"role", "name"} strings.');
+      }
+      result.credits = item.map(c => ({ role: c.role, name: c.name }));
+    } else if ((coverTextKeys as readonly string[]).includes(key)) {
+      if (typeof item !== 'string') throw new Error(`Cover ${key} must be a string.`);
+      if (['title', 'subtitle', 'article', 'genre'].includes(key) && /[\r\n]/.test(item)) throw new Error(`Cover ${key} must be a single line.`);
+      Object.assign(result, { [key]: item });
+    } else throw new Error(`Unknown cover setting: ${key}`);
+  }
+  return result;
+}
+
 // Lengths are SVG units: 96 units = one inch. These are presentation defaults.
 export const defaultLayout = {
   lineColorMode: 'standard' as LineColorMode,
@@ -16,6 +57,7 @@ export const defaultLayout = {
   dotRadius: 3.8, capsuleHeight: 14, capsuleEndPadding: 10, beatSpacing: 18, wordDividerPadding: 4,
   sansSerifFont: 'Roboto, sans-serif',
   serifFont: 'Times New Roman, Times, serif',
+  cover: defaultCover,
 };
 export type LayoutSettings = typeof defaultLayout;
 
@@ -31,6 +73,9 @@ export function parseLayout(value: unknown, defaults: LayoutSettings = defaultLa
       if (typeof item !== 'number' || !Number.isFinite(item) || item <= 0) {
         throw new Error(`Layout setting ${key} must be a positive finite number.`);
       }
+    } else if (key === 'cover') {
+      Object.assign(result, { cover: parseCover(item, defaults.cover) });
+      continue;
     } else if (key === 'musicMeasuresPerSystem') {
       if (item !== 'auto' && !(typeof item === 'number' && Number.isSafeInteger(item) && item > 0)) {
         throw new Error('Layout setting musicMeasuresPerSystem must be auto or a positive whole number.');
