@@ -143,11 +143,11 @@ The pitch-based D color is now dark gold `#A38300` (formerly `#CCA400`) to impro
 
 ### First PDF transcription: Rachmaninov
 
-The user reorganized score files into `scores/<piece>/input` and `scores/<piece>/output`. The Tallis test fixture paths now follow that organization; do not restore the old source/output copies.
+The user reorganized score files into `<piece>/input` and `<piece>/output` folders. These now live in the external score library (see "Score library" below), not in the repository; do not restore the old source/output copies.
 
-`scores/Rachmaninov - Bogoroditsye Devo/output/bogoroditsye-devo-tenors.acn.json` is a visually transcribed draft from the seven-page PDF, with a required title companion. The user selected English lyrics and explicitly requested both Tenors on one shared pitch grid. This supersedes the old separate-score constraint. There are 28 measures and 122 quarter beats per voice; primary Tenor 1 has 109 events, Tenor 2 has 110. Differing rhythms in measures 23 and 25 are retained.
+`acn-scores/Rachmaninoff - Bogoroditse Devo/output/bogoroditsye-devo-tenors.acn.json` is a visually transcribed draft from the seven-page PDF, with a required title companion. The user selected English lyrics and explicitly requested both Tenors on one shared pitch grid. This supersedes the old separate-score constraint. There are 28 measures and 122 quarter beats per voice; primary Tenor 1 has 109 events, Tenor 2 has 110. Differing rhythms in measures 23 and 25 are retained.
 
-`transcription/pdf-reading.json` contains the source reading and both underlays; `transcription/review.json` records checks, ambiguities, and remaining markings. Fourteen hairpins per voice are now encoded; their endpoints are visually inferred and recorded in `hairpinAudit` for review. The measure-2 tenuto is not yet encoded. The English source appears to print “Sav-vior” in measure 24; preserve it for review rather than silently correcting the source. A three-page combined SVG/PDF draft has now been generated and visually checked. Both timelines share beat positions; matching unisons and lyrics merge. Saved-score validation checks both timelines. This is assisted transcription, not a general automatic PDF importer.
+`pdf-reading.json` (formerly under `transcription/`, now at the piece folder root) contains the source reading and both underlays; `review.json` records checks, ambiguities, and remaining markings. Fourteen hairpins per voice are now encoded; their endpoints are visually inferred and recorded in `hairpinAudit` for review. The measure-2 tenuto is not yet encoded. The English source appears to print “Sav-vior” in measure 24; preserve it for review rather than silently correcting the source. A three-page combined SVG/PDF draft has now been generated and visually checked. Both timelines share beat positions; matching unisons and lyrics merge. Saved-score validation checks both timelines. This is assisted transcription, not a general automatic PDF importer.
 
 ### Meter-change rendering
 
@@ -164,3 +164,54 @@ Explicit tie/slur spans now render as black tapered curves above the covered cap
 Divisi arc placement: lower voices now curve below their capsules, between notes and lyrics. Unison/upper arcs remain above. Classification uses simultaneous pitches; iterative layout reserves lower-arc clearance for shared lyrics and pagination. This supersedes the earlier always-above arc rule.
 
 Shared divisi hairpins are merged by kind and musical endpoints as complete symbols (both strokes plus backing). When voice-specific arc clearance places copies at different heights, retain the higher complete wedge rather than merging individual lines, which could leave an extra stroke. Regression coverage exercises differing voice pitches and arc clearance.
+
+### Score library (outside the repository)
+
+Scores are no longer tracked in git. The user keeps them in a Dropbox folder, linked from the repository root as the symlink `acn-scores/` (gitignored as `/acn-scores`). The tracked `scores/` directory was removed in commit `8de5e42`. Each piece has its own folder named `<Composer> - <Title>`. Inside it, the source PDF or `.mscz` goes in the folder root or `input/`, and the generated `.acn.json`, `.acn-layout.json`, SVG and PDF files go in `output/`. For PDF transcriptions, `pdf-reading.json` and `review.json` sit at the piece folder root. The library also holds pieces not yet converted, such as Aspaas *As the Dark Awaits the Dawn*, Edwards and Wigmore *No Small Wonder*, and Rutter *Donkey Carol*, plus the user's earlier Messiah tenor work in MuseScore and PowerPoint.
+
+Known breakage from the move:
+
+- `tests/musescore.test.mjs` and `tests/music-layout.test.mjs` still read `scores/Tallis - If Ye Love Me/input/If Ye Love Me - Tallis - Original.mscz`, which no longer exists. Those tests will fail until the fixture is restored inside the repo (for example under `docs/examples/` or `tests/fixtures/`) or the path is updated. The file is now at `acn-scores/Tallis - If Ye Love Me/input/`, but tests should not depend on the gitignored symlink.
+- README still describes the Rachmaninov trial under `scores/Rachmaninov - Bogoroditsye Devo/` with records under `transcription/`.
+
+### PDF transcription workflow
+
+Scores are converted by an AI agent reading the source PDF. There is still no automatic PDF importer. Precedents:
+
+- **Output files:**
+  - `output/<name>.acn.json` with `source.format: "PDF"`, the source file's sha256 and `importNotes`;
+  - the required `output/<name>.acn-layout.json` (four title fields plus score-wide overrides);
+  - `pdf-reading.json` with the measure-by-measure reading;
+  - `review.json` with checks, choices, uncertainties and unencoded markings.
+- **Repeats:** follow the Tallis precedent. Write them out with consecutive measure numbers, use `repeatOf` on second-pass measures (which primes rehearsal letters, e.g. A′), and give events unique IDs. The renderer shows one lyric verse per event, so unfolding is also how verses 2+ are carried.
+- **Scanned PDFs:** when the PDF has no text layer, the agent reads pitches against the staff lines from 300 dpi page renders, checking each borderline notehead at higher zoom. Repeated passages give a useful cross-check. Watch for page skew and beams being mistaken for staff lines.
+
+### Second PDF transcription: Rutter *Star Carol* (Tenor)
+
+Created 2026-11-21 in `acn-scores/Rutter - Star Carol/` from `Rutter - Star Carol - Original.pdf`. The source is a 6-page scan with 71 printed measures and no printed measure numbers. The files are:
+
+- `output/star-carol-tenor.acn.json`, the score. It has:
+  - 90 ACN measures, 319 notes, 38 rests and 25 ties/slurs;
+  - range D3–F#4 inside the standard C3–G+4 staff;
+  - 4/4 with two sharps, a quarter-note ACN beat, and opening tempo "Brightly" with half note = 136.
+- `output/star-carol-tenor.acn-layout.json`: titles "Star Carol" / "John Rutter" / "Tenor", with monochrome lines and pitch-based notes.
+- `pdf-reading.json` and `review.json`.
+
+Transcription choices:
+
+- **Voice selection changes with the texture.**
+  - Verses 1, 2 and 4 and the harmonised refrains: the tenor is the stems-up voice of the shared T.B. staff and sings the S.A. text line.
+  - The "ALL VOICES" passages: the tenor is the treble melody an octave lower.
+  - Verse 3: the tenor has its own staff, sung on "Ah".
+- **Repeat unfolded:** printed 1–25 (verse 1), 5–23 (verse 2, `repeatOf`), 26–27, then 28–71, giving ACN 1–90.
+- **Rehearsal B** appears only on the first-time bar (ACN 24), where the box is printed; the second pass (ACN 45) has no letter.
+- **Not encoded:** accents, staccato and tenuto marks, because ACN has no representation for them yet.
+
+Open uncertainties for user review:
+
+- printed m34: shared-stem chord, A3 taken as tenor over F#3;
+- printed m22/45/66 on "son": G3 taken as tenor, briefly crossing below the bass's A3;
+- printed m40, "this": C#4, read with low confidence;
+- whether the m6 tie also applies on the verse-2 pass.
+
+Status: the score has not been rendered or visually reviewed. Node.js was not installed in the session that created it. The score passed a Python reimplementation of the `parseScore` validation, but has not been checked with the project's own validator. Next: install Node 22+, run `npm test` (after fixing the fixture paths above), render with `npm start -- --render "acn-scores/Rutter - Star Carol/output/star-carol-tenor.acn.json"`, and review the pages with the user.
