@@ -178,3 +178,14 @@ This file records decisions already made so future work does not repeatedly reop
 
 **Consequence:** These rules reproduce every dated example cover from its save date. The Thou Art Holy cover's "Seventeenth Week after Trinity" matches the 17th week after **Pentecost** (the 16th after Trinity), so counting is from Pentecost. Names for Advent, the Twelve Days of Christmas, Epiphany, Holy Week, Easter, Ascension, Pentecost week, and Trinity Sunday are provisional until the user confirms them. `{date}` defaults to the day of rendering; a fixed `date` keeps a cover stable.
 
+## D-031 — Clef chart and copyright notice at the end of the score
+
+**Decision:** End each rendered score with the reference PDF's clef-comparison chart and copyright notice, including the ACN logotype. With a front cover, it fills the back cover (an unnumbered final page after an even page, inserting a blank page if needed). Without a cover, place it at the foot of the last page if there is room, or on the otherwise-blank even page after an odd last page; omit it otherwise. Use the score's color settings and the current year.
+
+**Consequence:** The logotype and acorn are the user's high-resolution originals (`assets/cover/`), and the CC badge is a raster extracted from the reference PDF; the music and clefs remain vector. The notice text matches the reference, including its repeated license sentence, pending the user's review. Geometry is provisional.
+
+## D-032 — Traditional multi-measure rests for long tacets
+
+**Decision:** At the user's request, No Small Wonder's 18 tacet opening measures use one traditional multi-measure rest symbol (a thick bar with "18" above) rather than 18 condensed capsules.
+
+**Consequence:** Implemented as the common score-wide setting `multiMeasureRests` (default off, so Star Carol's confirmed per-measure capsules are unchanged). It merges runs of condensed whole-measure rests, keeps original measure numbering, and breaks runs at rehearsal marks, repeats, and special barlines.

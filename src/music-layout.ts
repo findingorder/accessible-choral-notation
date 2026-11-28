@@ -13,6 +13,8 @@ interface EventLayout {
   gap: number; width: number; trailingSpace: number; x: number; dots: Dot[];
   /** Beats of an opening whole-measure rest drawn as one dot with a "× n" count. */
   condensed?: number;
+  /** Number of measures drawn as one traditional multi-measure rest. */
+  multiRest?: number;
 }
 interface MeasureLayout {
   source: ScoreMeasure; events: EventLayout[]; minWidth: number; x: number; width: number;
@@ -43,13 +45,31 @@ interface VoicePlan { measures: MeasureLayout[]; lyrics: LyricSpan[] }
 interface SharedMeasure { positions: Map<number, number>; start: number; end: number; content: number; minimum: number; lyricOffset: number; pitches: { start: number; end: number; pitch: number }[] }
 interface LayoutPass { prepare?: (plan: VoicePlan) => void; shared?: SharedMeasure[]; lyricOffsets?: Map<string, number>; lowerSpans?: Set<string>; lowerClearance?: Map<string, number> }
 const rehearsalBoxSize = 24, rehearsalBoxLift = 4, hyphenClearance = 5;
+/** Dot spacing inside metronome capsules, a little tighter than beat spacing. */
+const metronomeDotStep = 14;
 /** Opening rest capsules are a little taller to hold their "× n" count. */
 const condensedLift = 4, condensedLabelGap = 4;
-/** Directions drawn as text on the shared direction row, rehearsal letters first. */
+/** Extra room inside each end of a condensed rest capsule, and around it in its measure. */
+const condensedCapsulePad = 4, condensedMeasurePad = 4;
+/** Multi-measure rest: bar length and thickness, end-stroke height, count size. */
+const multiRestLength = 120, multiRestCountSize = 20;
+const gcd = (a: number, b: number): number => b ? gcd(b, a % b) : Math.abs(a);
+const addRational = (a: Rational, b: Rational): Rational => {
+  const numerator = a.numerator * b.denominator + b.numerator * a.denominator, denominator = a.denominator * b.denominator;
+  const d = gcd(numerator, denominator);
+  return { numerator: numerator / d, denominator: denominator / d };
+};
+/** Directions drawn as text on the shared direction row, rehearsal letters first.
+ * Tempo words ("Brightly") are drawn even when the mark also has a metronome;
+ * text that only restates the metronome ("Quarter note = 83") is not. */
+const tempoWord = (d: Direction): boolean => d.kind === 'tempo' && !!d.text.trim() && !(d.metronome && d.text.includes('='));
 const directionTextRow = (directions: Direction[]): Direction[] => [
   ...directions.filter(d => d.kind === 'rehearsal'),
-  ...directions.filter(d => (d.kind === 'tempo' && !d.metronome) || d.kind === 'expression'),
+  ...directions.filter(d => tempoWord(d) || d.kind === 'expression'),
 ];
+/** An opening tempo word with a metronome is printed above it, over the page-1 pitch index. */
+const aboveIndex = (d: Direction, first: boolean, indexed: boolean): boolean =>
+  first && indexed && !!d.metronome && tempoWord(d) && d.onset.numerator === 0;
 const lyricKey = (e: EventLayout): string => `${e.measure.source.number}:${value(e.event.onset)}:${JSON.stringify(e.event.lyrics)}`;
 
 /** Independent voices use one spacing ruler, then contribute to one scene. */
@@ -195,10 +215,42 @@ export function layoutMusic(input: AcnScore, p: LayoutSettings, measureText: Mea
 }
 
 function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureText, pass: LayoutPass = {}): PageScene[] {
-  const score = parseScore(input);
+  let score = parseScore(input);
   const beatUnit = value(score.transcription.beatUnit!);
   const beats = (time: Rational): number => value(time) / beatUnit;
   const meterBeats = (m: ScoreMeasure): number => m.meter.numerator / m.meter.denominator / beatUnit;
+  // multiMeasureRests: a run of two or more whole-measure rests that would be
+  // condensed becomes one measure drawn as a traditional multi-measure rest
+  // with its measure count. It shows the first measure's number, meter, and
+  // directions; meter changes and other directions inside it are not shown.
+  // A rehearsal mark, repeat, or special barline starts a new run.
+  const multiRests = new Map<ScoreMeasure, number>();
+  if (p.multiMeasureRests && !pass.prepare && !pass.shared) {
+    const all = score.part.measures;
+    const sungAt = all.findIndex(m => m.events.some(e => e.kind === 'note'));
+    const resting = (m: ScoreMeasure, i: number): boolean => (sungAt < 0 || i < sungAt || p.condenseRests === 'all') &&
+      m.events.length === 1 && m.events[0].kind === 'rest' && beats(m.events[0].duration) === meterBeats(m) && beats(m.duration) === meterBeats(m);
+    const joins = (previous: ScoreMeasure, m: ScoreMeasure): boolean => previous.endBarline === 'normal' && !previous.repeatCount &&
+      !m.startRepeat && m.repeatOf === undefined && m.sourceNumber === undefined && !m.directions.some(d => d.kind === 'rehearsal');
+    const merged: ScoreMeasure[] = [];
+    for (let i = 0; i < all.length;) {
+      let j = i;
+      if (resting(all[i], i)) while (j + 1 < all.length && resting(all[j + 1], j + 1) && joins(all[j], all[j + 1])) j++;
+      const run = all.slice(i, j + 1);
+      if (run.length > 1) {
+        const duration = run.slice(1).reduce((sum, m) => addRational(sum, m.duration), run[0].duration);
+        const synthetic: ScoreMeasure = { ...run[0], duration, endBarline: run.at(-1)!.endBarline, events: [{ ...run[0].events[0], duration }] };
+        multiRests.set(synthetic, run.length);
+        merged.push(synthetic);
+      } else merged.push(all[i]);
+      i = j + 1;
+    }
+    if (multiRests.size) {
+      const shown = new Set(merged.map(m => m.number));
+      score = { ...score, part: { ...score.part, measures: merged,
+        hairpins: score.part.hairpins?.filter(h => shown.has(h.from.measure) && shown.has(h.to.measure)) } };
+    }
+  }
   for (const m of score.part.measures) if (!Number.isInteger(meterBeats(m)) || meterBeats(m) < 1 || meterBeats(m) > 16) throw new Error('The beat example currently requires 1–16 whole ACN beats per measure.');
   const changes = new Set(score.part.measures.filter((m, i, all) => i > 0 && (m.meter.numerator !== all[i - 1].meter.numerator || m.meter.denominator !== all[i - 1].meter.denominator)));
   const staffHeight = 20 * p.semitoneStep;
@@ -210,11 +262,12 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   const breathSpace = breathWidth + 2 * breathGap;
   if (p.systems > 1 && p.systemStep < staffHeight + 36) throw new Error('Music needs more space between systems for lyrics and markings. Increase systemStep or reduce systems/semitoneStep.');
   const flat: EventLayout[] = [];
-  // Whole-measure rests before the first sung note are condensed to one dot
-  // and a beat count. Divisi voices keep full rests on their shared grid.
+  // Whole-measure rests before the first sung note (or anywhere, with
+  // condenseRests: "all") are condensed to one dot and a beat count.
+  // Divisi voices keep full rests on their shared grid.
   const firstSung = score.part.measures.findIndex(m => m.events.some(e => e.kind === 'note'));
   const condensedRest = (source: ScoreMeasure, index: number): boolean => !pass.prepare && !pass.shared &&
-    index < firstSung && source.events.length === 1 && source.events[0].kind === 'rest' &&
+    (index < firstSung || p.condenseRests === 'all') && source.events.length === 1 && source.events[0].kind === 'rest' &&
     beats(source.events[0].duration) === meterBeats(source) && meterBeats(source) > 1;
   const measures = score.part.measures.map((source, index) => {
     const m = { source, events: [], minWidth: 0, x: 0, width: 0, lyricOffset: 0 } as unknown as MeasureLayout;
@@ -226,6 +279,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       if (duration % 1) dots.push({ beat: onset + Math.floor(duration), half: true, x: 0 });
       const e: EventLayout = { event, measure: m, pitch: event.pitch?.midi ?? 0, group: 0, gap: 0, width: 0, trailingSpace: 0, x: 0, dots };
       if (condensedRest(source, index)) { e.condensed = duration; dots.splice(1); }
+      if (multiRests.has(source)) { e.condensed = duration; e.multiRest = multiRests.get(source); dots.splice(1); }
       flat.push(e);
       return e;
     });
@@ -244,7 +298,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       const base = m.sourceNumber ?? (m.repeatOf !== undefined ? measureLabels.get(byNumber.get(m.repeatOf)!)!.base : highest + 1);
       const primes = instances.get(base) ?? 0;
       instances.set(base, primes + 1);
-      highest = Math.max(highest, base);
+      highest = Math.max(highest, base + (multiRests.get(m) ?? 1) - 1);
       measureLabels.set(m, { base, primes });
     }
   }
@@ -377,7 +431,9 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   const condensedLabel = (e: EventLayout): string => `× ${e.condensed}`;
   /** Distance from a condensed rest's dot to its capsule's right edge. */
   const condensedRight = (e: EventLayout): number => p.dotRadius + condensedLabelGap +
-    measureText(condensedLabel(e), condensedSize, p.sansSerifFont, p.lyricFontWeight) + p.capsuleEndPadding;
+    measureText(condensedLabel(e), condensedSize, p.sansSerifFont, p.lyricFontWeight) + p.capsuleEndPadding + condensedCapsulePad;
+  /** Distance from a condensed rest's capsule's left edge to its dot. */
+  const condensedLeft = capsuleInset + condensedCapsulePad;
   const continuesWord = (a: EventLayout | undefined, b: EventLayout | undefined): boolean =>
     !!a && !!b && ['begin', 'middle'].includes(a.event.lyrics[0]?.syllabic) && ['middle', 'end'].includes(b.event.lyrics[0]?.syllabic);
   for (const m of measures) {
@@ -390,7 +446,8 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     m.startPadding = Math.max(startsCapsule ? Math.max(pad, capsuleInset + p.measureStartPadding) : pad, lyricInset(first) + 2, hyphenStart);
     const endsCapsule = groups[last.group].at(-1) === last;
     m.endPadding = Math.max(endsCapsule ? capsuleInset + p.measureEndPadding : pad, lyricInset(last) + 2, hyphenEnd);
-    if (last.condensed) m.endPadding = condensedRight(last) + p.measureEndPadding;
+    if (first.condensed) m.startPadding = Math.max(m.startPadding, condensedLeft + p.measureStartPadding + condensedMeasurePad);
+    if (last.condensed) m.endPadding = condensedRight(last) + p.measureEndPadding + condensedMeasurePad;
     if (last.event.breathAfter) m.endPadding += breathSpace;
     // Measure end clearance from the innermost stroke of a compound barline,
     // not the outer staff edge; the bar must not consume capsule padding.
@@ -403,6 +460,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     m.contentWidth = m.events.reduce((sum, e) => sum + e.width + e.gap, 0) - last.width + (last.dots.length - 1) * lastStep;
     m.minWidth = m.startPadding + m.contentWidth + m.endPadding;
     if (changes.has(m.source)) m.minWidth = Math.max(m.minWidth, 2 * (capsuleInset + 4) + (meterBeats(m.source) - 1) * (2 * p.dotRadius + 4) + 12);
+    if (first.multiRest) m.minWidth = Math.max(m.minWidth, multiRestLength + p.measureStartPadding + p.measureEndPadding + 2 * condensedMeasurePad + endBarInset);
   }
   if (pass.prepare) { pass.prepare({ measures, lyrics }); return []; }
   if (pass.shared) {
@@ -415,15 +473,24 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   }
   const meterY = (m: MeasureLayout): number => Math.max(staffHeight + 20, m.lyricOffset + p.lyricSize / 2 + 2 + 8 + p.capsuleHeight / 2);
   const measureLimit = p.musicMeasuresPerSystem === 'auto' ? Infinity : p.musicMeasuresPerSystem;
+  const hasTitles = [p.leftTitle, p.centerTitle, p.rightTitle, p.centerSubtitle].some(Boolean);
+  // Paginate, optionally raising page 1's first staff by `raise` so its opening
+  // marks extend into the title area (see the five-staff fit below).
+  const paginate = (raise: number): SystemLayout[] => {
   const systems: SystemLayout[] = [];
   let page = 1, row = 0, cursor = 0, nextTop = 0;
-  const hasTitles = [p.leftTitle, p.centerTitle, p.rightTitle, p.centerSubtitle].some(Boolean);
   while (cursor < measures.length) {
     const opening = measures[0].source.directions;
+    // An opening metronome beside the page-1 pitch index shares the text row;
+    // its tempo word, if any, takes a row above it.
+    const indexedFirstPage = p.pitchIndexPages !== 'even';
+    const openingText = directionTextRow(opening).filter(d => !aboveIndex(d, true, indexedFirstPage)).length ? 1 : 0;
+    const openingMetronomes = opening.filter(d => d.kind === 'tempo' && d.metronome).length;
+    const openingWords = opening.filter(d => aboveIndex(d, true, indexedFirstPage)).length;
     const openingDirections = page === 1 && row === 0
-      ? (directionTextRow(opening).length ? 1 : 0) + opening.filter(d => d.kind === 'tempo' && d.metronome).length : 0;
+      ? (indexedFirstPage ? Math.max(openingText, openingMetronomes) + openingWords : openingText + openingMetronomes) : 0;
     const openingLift = page === 1 && row === 0 && opening.some(d => d.kind === 'rehearsal') ? rehearsalBoxLift : 0;
-    const top = row === 0 ? (page === 1 && hasTitles ? p.firstPageTop : p.top) + openingDirections * 20 + openingLift : nextTop;
+    const top = row === 0 ? (page === 1 && hasTitles ? p.firstPageTop : p.top) + openingDirections * 20 + openingLift - (page === 1 ? raise : 0) : nextTop;
     const hasIndex = row === 0 && (p.pitchIndexPages === 'every' || (p.pitchIndexPages === 'odd' ? page % 2 === 1 : page % 2 === 0));
     const left = p.margin + (hasIndex ? p.guideWidth : 0), right = p.width - p.margin;
     const system: SystemLayout = { page, row, top, left, right, measures: [] };
@@ -449,13 +516,23 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     // Minimum widths already pay for lyrics, capsules, and barlines. Share
     // the remaining space by duration so word-heavy measures do not also
     // monopolize the stretch that gives sustained notes room to breathe.
-    if (cursor === measures.length && system.measures.length === 1 && systems.length && p.musicMeasuresPerSystem === 'auto') {
-      const final = system.measures[0];
-      const comparable = systems.flatMap(s => s.measures).filter(m =>
-        meterBeats(m.source) === meterBeats(final.source) && beats(m.source.duration) === beats(final.source.duration))
-        .map(m => m.width).sort((a, b) => a - b);
-      const typical = comparable.length ? comparable[Math.floor(comparable.length / 2)] : final.minWidth;
-      system.right = left + Math.min(right - left, Math.max(final.minWidth, typical));
+    // The final system is not stretched across the page: each of its measures
+    // takes the typical (median) width of earlier measures with the same beat
+    // count and duration, but no less than its content needs. Its staff ends at
+    // the final barline. If those widths would overfill the line, justify it.
+    let finalWidths: Map<MeasureLayout, number> | undefined;
+    if (cursor === measures.length && systems.length && p.musicMeasuresPerSystem === 'auto') {
+      const earlier = systems.flatMap(s => s.measures);
+      finalWidths = new Map(system.measures.map(final => {
+        const comparable = earlier.filter(m =>
+          meterBeats(m.source) === meterBeats(final.source) && beats(m.source.duration) === beats(final.source.duration))
+          .map(m => m.width).sort((a, b) => a - b);
+        const typical = comparable.length ? comparable[Math.floor(comparable.length / 2)] : final.minWidth;
+        return [final, Math.max(final.minWidth, typical)];
+      }));
+      const natural = [...finalWidths.values()].reduce((sum, w) => sum + w, 0);
+      if (natural < right - left) system.right = left + natural;
+      else finalWidths = undefined;
     }
     const extra = system.right - left - minimum;
     // A condensed rest shares line surplus like a single beat, not its full count.
@@ -463,7 +540,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     const duration = system.measures.reduce((sum, m) => sum + weight(m), 0);
     let x = left;
     for (const m of system.measures) {
-      m.x = x; m.width = m.minWidth + extra * weight(m) / duration; m.system = system;
+      m.x = x; m.width = finalWidths?.get(m) ?? m.minWidth + extra * weight(m) / duration; m.system = system;
       const firstBeat = m.events[0].dots[0].beat;
       const beatSpan = m.events.at(-1)!.dots.at(-1)!.beat - firstBeat;
       const stretch = beatSpan > 0 ? (m.width - m.minWidth) / beatSpan : 0;
@@ -519,6 +596,31 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     row++;
     if (row === p.systems) { page++; row = 0; }
   }
+  return systems;
+  };
+  // If page 1 has fewer staves than later pages, let the space reserved for
+  // its opening marks (tempo word, metronome, direction rows) overlap the
+  // title area, just enough to fit another staff. The staff itself stays below
+  // the titles; the marks rise beside them, so this needs an empty left title.
+  const openingMarks = measures[0].source.directions;
+  const reserved = (() => {
+    const indexed = p.pitchIndexPages !== 'even';
+    const text = directionTextRow(openingMarks).filter(d => !aboveIndex(d, true, indexed)).length ? 1 : 0;
+    const metronomes = openingMarks.filter(d => d.kind === 'tempo' && d.metronome).length;
+    const words = openingMarks.filter(d => aboveIndex(d, true, indexed)).length;
+    return (indexed ? Math.max(text, metronomes) + words : text + metronomes) * 20 + (openingMarks.some(d => d.kind === 'rehearsal') ? rehearsalBoxLift : 0);
+  })();
+  const firstPageCount = (list: SystemLayout[]): number => list.filter(s => s.page === 1).length;
+  let systems = paginate(0);
+  if (hasTitles && !p.leftTitle && reserved > 0 && firstPageCount(systems) < p.systems && systems.at(-1)!.page > 1) {
+    let fitted: SystemLayout[] | undefined;
+    for (let raise = 2; raise <= reserved && !fitted; raise += 2) {
+      const attempt = paginate(raise);
+      if (firstPageCount(attempt) > firstPageCount(systems)) fitted = attempt;
+    }
+    // Pagination positions measures in place, so restore the chosen layout.
+    systems = fitted ?? paginate(0);
+  }
   const pageCount = systems.at(-1)!.page;
   const pages: PageScene[] = [];
   for (let n = 1; n <= pageCount; n++) {
@@ -527,7 +629,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     const scene = layoutBlankPage({ ...p, pages: pageCount }, n, plans);
     scene.title = [p.centerTitle, p.centerSubtitle].filter(Boolean).join(' — ') || 'Accessible Choral Notation';
     const pageFirst = onPage[0].measures[0].source, pageLast = onPage.at(-1)!.measures.at(-1)!.source;
-    scene.description = `Accessible Choral Notation, ${score.part.name}, measures ${measureLabel(pageFirst)}–${measureLabel(pageLast)}. ${p.noteColorMode === 'pitch-based' ? 'Pitch-colored' : 'Black'} dots are sung; white dots are rests. Full dots are whole beats and semicircles half beats. ${onPage.some(sys => sys.measures.some(m => m.events[0].condensed)) ? 'Opening whole-measure rests show one white dot with their beat count. ' : ''}${[...new Set(onPage.flatMap(s => s.measures.map(m => meterBeats(m.source))))].join(' or ')} ACN beats per measure. Pitch increases vertically from C3 to G+4.`;
+    scene.description = `Accessible Choral Notation, ${score.part.name}, measures ${measureLabel(pageFirst)}–${measureLabel(pageLast)}. ${p.noteColorMode === 'pitch-based' ? 'Pitch-colored' : 'Black'} dots are sung; white dots are rests. Full dots are whole beats and semicircles half beats. ${onPage.some(sys => sys.measures.some(m => m.events[0].multiRest)) ? 'A bar with a number is a multi-measure rest lasting that many measures. ' : ''}${onPage.some(sys => sys.measures.some(m => m.events[0].condensed && !m.events[0].multiRest)) ? (p.condenseRests === 'all' ? 'Whole-measure rests' : 'Opening whole-measure rests') + ' show one white dot with their beat count. ' : ''}${[...new Set(onPage.flatMap(s => s.measures.map(m => meterBeats(m.source))))].join(' or ')} ACN beats per measure. Pitch increases vertically from C3 to G+4.`;
     // Bars are painted after the capsules so measure boundaries remain visible.
     scene.shapes = scene.shapes.filter(s => s.role !== 'barline');
     pages.push(scene);
@@ -540,9 +642,27 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     for (const e of g) { const s = e.measure.system; if (!segments.has(s)) segments.set(s, []); segments.get(s)!.push(e); }
     for (const [system, events] of segments) {
       const first = events[0], last = events.at(-1)!, openLeft = first !== g[0], openRight = last !== g.at(-1);
+      if (first.multiRest) {
+        // Traditional multi-measure rest: a thick bar with end strokes, centered
+        // in its measure at the rest row, with the measure count above it.
+        const m = first.measure, cy = y(first), thickness = p.capsuleHeight / 2, stroke = 2 * p.capsuleHeight;
+        const startX = m.x + p.measureStartPadding + condensedMeasurePad;
+        const endInset = m.source.endBarline === 'end' ? 12.5 * p.barLineWidth : m.source.endBarline === 'double' ? 4 + p.barLineWidth / 2 : 0;
+        const endX = m.x + m.width - p.measureEndPadding - condensedMeasurePad - endInset;
+        const target = shapes(system), eventId = first.event.id;
+        target.push({ kind: 'rect', x: startX, y: cy - thickness / 2, width: endX - startX, height: thickness, fill: '#000000', role: 'multi-rest-bar', eventId });
+        for (const x of [startX, endX]) target.push({ ...line(x, cy - stroke / 2, x, cy + stroke / 2, '#000000', 2 * p.barLineWidth, 'multi-rest-bar'), eventId });
+        const count = String(first.multiRest), countY = cy - stroke / 2 - 4 - multiRestCountSize / 2;
+        const countWidth = measureText(count, multiRestCountSize, p.serifFont, 700);
+        target.push({ kind: 'rect', x: (startX + endX) / 2 - countWidth / 2 - 3, y: countY - multiRestCountSize / 2, width: countWidth + 6, height: multiRestCountSize,
+          fill: '#ffffff', opacity: p.lyricBackgroundOpacity, role: 'multi-rest-count-background', eventId });
+        target.push({ kind: 'text', text: count, x: (startX + endX) / 2, y: countY, size: multiRestCountSize, bold: true, fontFamily: p.serifFont,
+          anchor: 'middle', fill: '#000000', role: 'multi-rest-count', eventId });
+        continue;
+      }
       if (first.condensed) {
         const dot = first.dots[0], height = p.capsuleHeight + condensedLift;
-        shapes(system).push({ kind: 'path', d: capsule(dot.x - capsuleInset, dot.x + condensedRight(first), y(first), height, false, false), fill: capsuleFill, role: 'capsule-condensed-rest', eventId: first.event.id });
+        shapes(system).push({ kind: 'path', d: capsule(dot.x - condensedLeft, dot.x + condensedRight(first), y(first), height, false, false), fill: capsuleFill, role: 'capsule-condensed-rest', eventId: first.event.id });
         shapes(system).push({ kind: 'text', text: condensedLabel(first), x: dot.x + p.dotRadius + condensedLabelGap, y: y(first), size: condensedSize,
           fontWeight: p.lyricFontWeight, fontFamily: weightedFamily(p.sansSerifFont, p.lyricFontWeight), anchor: 'start', fill: '#000000', role: 'rest-count', eventId: first.event.id });
         continue;
@@ -574,7 +694,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   }
   for (const e of flat) {
     const target = shapes(e.measure.system), fill = e.event.kind === 'note' ? noteColor(e.pitch, p.noteColorMode) : '#ffffff';
-    for (const dot of e.dots) target.push(dot.half ?
+    for (const dot of e.multiRest ? [] : e.dots) target.push(dot.half ?
       { kind: 'path', d: halfDot(dot.x, y(e), p.dotRadius, dot.edge!), fill, role: `${e.event.kind === 'note' ? 'sung' : 'rest'}-half-${dot.edge}`, eventId: e.event.id } :
       circle(dot.x, y(e), p.dotRadius, fill, e.event.kind === 'note' ? 'sung-dot' : 'rest-dot', e.event.id));
     if (e.event.breathAfter) {
@@ -700,7 +820,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       let directionRow = 0;
       // Rehearsal letters and textual tempo/expression marks share one row:
       // letters first, then text to their right on a common baseline.
-      const textual = directionTextRow(m.source.directions);
+      const textual = directionTextRow(m.source.directions).filter(d => !aboveIndex(d, m === measures[0], pages[0].hasPitchIndex));
       // Rehearsal letters are always framed in a rounded square, whatever the
       // source styling; the framed row sits a little higher to clear the staff.
       const boxLift = textual.some(d => d.kind === 'rehearsal') ? rehearsalBoxLift : 0;
@@ -710,14 +830,16 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
         for (const d of textual) {
           const rehearsal = d.kind === 'rehearsal', size = rehearsal ? 20 : 14;
           const text = rehearsal ? d.text + primeMarks(m.source) : d.text;
-          const textWidth = measureText(text, size, p.serifFont);
+          // Tempo words ("Brightly", "rall.") are bold upright; expressions stay italic.
+          const tempo = d.kind === 'tempo';
+          const textWidth = measureText(text, size, p.serifFont, tempo ? 700 : 400);
           if (rehearsal) {
             const height = rehearsalBoxSize, width = Math.max(height, textWidth + 10);
             target.push({ kind: 'rect', x, y: y - height / 2, width, height, radius: 4, fill: '#ffffff', stroke: '#000000', strokeWidth: 1.2, role: 'rehearsal-box' });
             target.push({ kind: 'text', x: x + width / 2, y, text, size, fontFamily: p.serifFont, anchor: 'middle', role: d.kind });
             x += width + 12;
           } else {
-            target.push({ kind: 'text', x, y: baseline - size * 0.35, text, size, fontFamily: p.serifFont, anchor: 'start', italic: true, role: d.kind });
+            target.push({ kind: 'text', x, y: baseline - size * 0.35, text, size, fontFamily: p.serifFont, anchor: 'start', ...(tempo ? { bold: true } : { italic: true }), role: d.kind });
             x += textWidth + 12;
           }
         }
@@ -736,13 +858,16 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
           const opening = m === measures[0] && beats(d.onset) === 0;
           const indexed = opening && pages[0].hasPitchIndex;
           const size = 16, label = `= ${d.metronome.bpm}`;
-          const width = 2 * capsuleInset + (count - 1) * p.beatSpacing;
+          const width = 2 * capsuleInset + (count - 1) * metronomeDotStep;
           const totalWidth = width + 8 + measureText(label, size, p.serifFont);
           const left = indexed ? p.margin + (p.guideWidth - totalWidth) / 2 : m.x + 8;
           const centerY = top - 20 - (indexed ? 0 : boxLift + directionRow++ * 20);
           target.push({ kind: 'path', d: capsule(left, left + width, centerY, p.capsuleHeight, false, false), fill: capsuleFill, role: 'tempo-capsule' });
-          for (let i = 0; i < count; i++) target.push(circle(left + capsuleInset + i * p.beatSpacing, centerY, p.dotRadius, '#000000', 'tempo-dot'));
+          for (let i = 0; i < count; i++) target.push(circle(left + capsuleInset + i * metronomeDotStep, centerY, p.dotRadius, '#000000', 'tempo-dot'));
           target.push({ kind: 'text', x: left + width + 8, y: centerY, text: label, size, fontFamily: p.serifFont, anchor: 'start', role: 'tempo-value' });
+          if (aboveIndex(d, m === measures[0], indexed)) {
+            target.push({ kind: 'text', x: left, y: centerY - 20, text: d.text, size: 14, fontFamily: p.serifFont, anchor: 'start', bold: true, role: 'tempo' });
+          }
         }
       }
     }
@@ -819,11 +944,11 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       };
       const target = shapes(system);
       let left = from < sysStart ? system.left : anchor(h.from);
-      let right = to >= sysEnd ? system.right : anchor(h.to);
+      let right = to > sysEnd ? system.right : anchor(h.to);
       const endpointDynamic = (x: number): Extract<Shape, {kind: 'text'}> | undefined =>
         target.find((shape): shape is Extract<Shape, {kind: 'text'}> => shape.kind === 'text' && shape.role === 'dynamic' && Math.abs(shape.x - x) < 1e-6);
       const startDynamic = from >= sysStart ? endpointDynamic(left) : undefined;
-      const endDynamic = to < sysEnd ? endpointDynamic(right) : undefined;
+      const endDynamic = to <= sysEnd ? endpointDynamic(right) : undefined;
       const labels = startDynamic && endDynamic ? [startDynamic, endDynamic] : [];
       const boxes = labels.map(label => target.find((shape): shape is Extract<Shape, {kind: 'rect'}> =>
         shape.kind === 'rect' && shape.role === 'dynamic-background' &&
@@ -1008,7 +1133,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   }
   const box = (shape: Shape): { left: number; right: number; top: number; bottom: number } | undefined => {
     if (shape.kind === 'text') {
-      const width = measureText(shape.text, shape.size, shape.fontFamily ?? p.serifFont);
+      const width = measureText(shape.text, shape.size, shape.fontFamily ?? p.serifFont, shape.bold ? 700 : shape.fontWeight ?? 400);
       const left = shape.anchor === 'start' ? shape.x : shape.anchor === 'end' ? shape.x - width : shape.x - width / 2;
       return { left, right: left + width, top: shape.y - shape.size / 2, bottom: shape.y + shape.size / 2 };
     }

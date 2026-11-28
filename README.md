@@ -79,9 +79,11 @@ npm start -- -r output/if-ye-love-me-tenor.acn.json \
   -l my-settings.acn-layout.json -o output/tallis.svg
 ```
 
-The first command writes `output/if-ye-love-me-tenor-page-1.svg`, `output/if-ye-love-me-tenor-page-2.svg`, and `output/if-ye-love-me-tenor.pdf`. SVGs are the page images; no PNGs are generated. The PDF contains both pages as vectors. The original MuseScore file is not needed to render a saved score.
+The first command writes `output/if-ye-love-me-tenor.pdf`, with every page as vectors; no PNGs are generated. The PDF is composed from in-memory SVG pages. Add `--svg` (`-g`) to also keep them as `output/if-ye-love-me-tenor-page-1.svg`, `-page-2.svg`, … (and `-cover.svg`). Without it, any such SVGs left from earlier runs for that output name are deleted. The original MuseScore file is not needed to render a saved score.
 
 The working Tallis `.acn.json` has been edited to write out its repeat: source measures 1–26, then 14–25, then 27 (the second ending). Its 39 measures fill nine systems on two pages, with no repeat signs or ending brackets. The unfolded score is numbered consecutively 1–39, with the second pass starting at measure 27. Rehearsal letters C/D recur as C'/D' on the second pass. Reimporting the source resets the repeat expansion. Lyric placement and pair spacing come from common rendering rules; the working score has no per-lyric layout overrides.
+
+Whole-measure rests before the first sung note are drawn as one white dot and a beat count ("× 8"). Set `condenseRests` to `"all"` to condense every whole-measure rest that way (the default is `"opening"`). Set `multiMeasureRests: true` to draw each run of two or more such rests as one traditional multi-measure rest instead: a thick black bar with end strokes and the measure count above it (No Small Wonder, mm. 1–18 → "18"). The run shows only its first measure's number, meter, and directions; a rehearsal mark, repeat, or special barline starts a new run.
 
 Music pagination is automatic: **`pages` applies only to blank scores and is ignored for music.** `systems` is the maximum number of staffs per page. `musicMeasuresPerSystem` defaults to `"auto"`, packing as many measures as fit at the current dot and lyric spacing; set a positive whole number to impose a maximum. `measuresPerSystem` controls blank scores only. Measures expand for lyrics, and dense music may fit fewer measures on a staff. The last page contains only the staffs needed for the music. With the supplied settings Tallis occupies two pages, despite the blank-page count of four.
 
@@ -89,7 +91,7 @@ The initial renderer supports the C3–G+4 tenor range, whole/half-beat dots, su
 
 ## Front cover
 
-When a score's `.acn-layout.json` has a `cover` with a nonempty `title`, the PDF `{name}.pdf` begins with a front cover, so page 1 of the music falls on a left-hand page. The cover is also written on its own as `{name}-cover.svg` and `{name}-cover.pdf`, for example for printing on card stock. It renders in a fraction of a second, so it is regenerated on every run rather than cached. The design follows the PowerPoint covers in `docs/examples/covers/`: a small-caps title, the engraved flourish (`assets/cover/flourish.png`, taken from those covers with "AN"/"Oratorio" removed) carrying an article and a blackletter genre word, one to three credits, and script paragraphs. Everything is drawn in one color.
+When a score's `.acn-layout.json` has a `cover` with a nonempty `title`, the PDF `{name}.pdf` begins with a front cover, so page 1 of the music falls on a left-hand page. The cover is also written on its own as `{name}-cover.pdf` (plus `{name}-cover.svg` with `--svg`), for example for printing on card stock. It renders in a fraction of a second, so it is regenerated on every run rather than cached. The design follows the PowerPoint covers in `docs/examples/covers/`: a small-caps title, the engraved flourish (`assets/cover/flourish.png`, taken from those covers with "AN"/"Oratorio" removed) carrying an article and a blackletter genre word, one to three credits, and script paragraphs. Everything is drawn in one color.
 
 ```json
 "cover": {
@@ -112,13 +114,19 @@ When a score's `.acn-layout.json` has a `cover` with a nonempty `title`, the PDF
 - **Layout:** long titles wrap to two balanced lines and then shrink. Long lower text raises the upper part of the cover. Overlong lines scale down to fit.
 - **Fonts:** Baskerville Old Face, Palace Script MT, and Old English Text MT are resolved from installed fonts through Fontconfig, then embedded in the PDF. They are not bundled. The SVG relies on installed fonts.
 
+## Clef chart and copyright notice
+
+Rendered music ends with the panel from the reference PDF's last page: an ACN stave (C2–G+5) compared with treble, bass, and tenor (treble-8) clefs, then the copyright and Creative Commons notice with the ACN logotype and CC BY-NC-SA badge. The copyright year is always the current year. The stave uses the score's `lineColorMode` and `noteColorMode`. The clefs are vector outlines from Noto Music (`src/clef-glyphs.ts`, SIL Open Font License); the ACN logotype and acorn are the high-resolution originals in `assets/cover/`, and the CC badge (`assets/footer/`) was extracted from the reference PDF.
+
+Placement: when the score has a front cover, the panel fills the **back cover**, an unnumbered final page (preceded by a blank page if the music ends on an odd page, so the back cover follows an even page). Without a cover: at the foot of the last music page when it fits there (the stave may shrink to 70%); otherwise, if the music ends on an odd page, on a new even page, which would otherwise be blank. If the last page is even and full, the panel is omitted.
+
 ## Shared defaults and score overrides
 
 Presentation overrides are **score-wide only** and belong exclusively in `{name}.acn-layout.json`, as a subset of `default-layout.json` settings. `.acn.json` stores musical content and transcription choices, not per-lyric, measure, or system layout exceptions. Deprecated lyric `alignment` and `capsuleGap` fields are rejected.
 
 `default-layout.json` contains shared presentation defaults and replaces the old `layout.json`. The command reads it from the current working directory. Missing settings in that file use built-in defaults.
 
-For `output/if-ye-love-me-tenor.acn.json`, a required neighboring `output/if-ye-love-me-tenor.acn-layout.json` is loaded automatically. It contains all four title fields (empty strings hide them), plus any other settings that differ from the defaults, for example:
+For `output/if-ye-love-me-tenor.acn.json`, a required neighboring `output/if-ye-love-me-tenor.acn-layout.json` is loaded automatically. It contains all four title fields (empty strings hide them; `leftTitle` and `rightTitle` may use a second line, e.g. `"Words and music by\nJohn Rutter"`), plus any other settings that differ from the defaults, for example:
 
 ```json
 {
@@ -157,7 +165,7 @@ The supplied layout generates four US Letter pages with five blank C3–G+4 staf
 
 `pages` sets the positive whole-number **blank-score** page count (built-in default: 1; the supplied file uses 4). `pitchIndexPages` accepts `"every"`, `"even"`, or `"odd"` (default), using page numbers starting at 1. Titles appear only on page 1. `firstPageTop` sets the first staff’s position on that page when titles are populated (default 88); `top` sets it on later pages and untitled pages (default 64).
 
-Every SVG filename includes its page number: `blank-tenor-page-1.svg`, `blank-tenor-page-2.svg`, etc. `--output output/custom.svg` selects the base name, producing `custom-page-1.svg`, subsequent numbered SVGs, and `custom.pdf`. Existing generated pages are overwritten; reducing the page count does not remove older extra-page files.
+`--output output/custom.svg` selects the base name, producing `custom.pdf`. With `--svg`, numbered page SVGs are also kept (`custom-page-1.svg`, `custom-page-2.svg`, …); existing ones are overwritten, and reducing the page count does not remove older extra-page files. Without `--svg`, all page SVGs for that base name are deleted.
 
 Presentation settings use SVG units (96 units = one inch). Unknown keys, invalid types, and page layouts that do not fit are rejected before output is written. Shared defaults and partial overrides are described above.
 

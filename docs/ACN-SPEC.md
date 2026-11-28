@@ -230,6 +230,10 @@ Full dots represent whole beats using the transcriber's chosen beat unit. At eve
 
 - Page 1 is always printed on a left-hand page and is not numbered. From page 2 on, every page is numbered at its outer top corner: **even pages upper right, odd pages upper left**. Current geometry is provisional: 14pt serif, centered 28 units from the top edge, aligned to the page margin.
 
+### Fitting page 1 — confirmed
+
+- When page 1 would hold fewer staves than later pages, the space reserved above its first staff for opening marks (opening tempo word, metronome capsule, direction rows) may overlap the title area. Use only as much as needed to fit one more staff. The staff and its measure number stay below the titles; the marks rise to the left, beside the centered and right titles. This requires an empty left title. Reference example: Star Carol, five staves on page 1 with "Brightly" and its metronome beside the title.
+
 ### Second system below a pitch index — confirmed
 
 - A dynamic at the start of a system does not displace that system's measure number. The number stays in its usual position and is painted above the dynamic and other marks. Reference example: Star Carol measure 11 (*p*). Hairpins, fermatas, and upper arcs still push the number aside.
@@ -241,7 +245,12 @@ Full dots represent whole beats using the transcriber's chosen beat unit. At eve
 
 - **Only at the beginning of a score**, each whole-measure rest before the first sung note is drawn as its own slightly taller capsule (capsule height + 4) holding **one white dot followed by "× n"**, where *n* is the measure's beat count (e.g. "× 8" in an 8-beat measure). This lets those measures be much narrower. Reference example: Star Carol tenor, measures 1–4 with eighth-note beats.
 - Each condensed measure keeps its own capsule; capsules do not join across barlines. Its share of the line's extra width is that of a single beat.
-- Whole-measure rests after singing begins, and partial-measure rests anywhere, keep every rest dot and the white dividers above. Divisi (shared-grid) scores are not condensed yet.
+- By default, whole-measure rests after singing begins keep every rest dot and the white dividers above. The score-wide layout setting `condenseRests: "all"` condenses every whole-measure rest the same way; `"opening"` (the default) condenses only those before the first sung note. Partial-measure rests are never condensed. Star Carol uses `"all"`. Divisi (shared-grid) scores are not condensed yet.
+
+### Multi-measure rests — confirmed
+
+- Long tacet passages may use the **traditional multi-measure rest symbol** instead of one condensed capsule per measure: a thick black horizontal bar with short vertical end strokes, at the rest row, with the number of measures in bold serif type above it. Reference example: No Small Wonder tenor, mm. 1–18 ("18").
+- Score-wide layout setting `multiMeasureRests: true` (default `false`) combines every run of two or more whole-measure rests that `condenseRests` would condense. The symbol occupies one measure, labeled with the run's first measure number; later measures keep their original numbers. Meter changes and directions inside the run are not shown. A rehearsal mark, repeat, or non-ordinary barline starts a new run (implementation choice following traditional parts). Geometry (120-unit bar, half capsule-height thickness, 20-unit count) is provisional. Not yet applied to divisi scores.
 
 ### To specify
 
@@ -490,6 +499,6 @@ Lower-voice arc placement is determined by overlapping sounding pitches, not voi
 
 For a sustained syllable, use text clearance at its lyric-bearing note and continuation-stroke clearance at later notes. Lower continuation notes need not reserve the full height of text that does not appear beneath them. Keep the word and its extension on one baseline, below all capsules with the configured clearance. Lower divisi arcs still take precedence over lyric placement.
 
-With automatic measure packing, a lone final measure uses the typical (median) width of earlier measures with the same ACN beat count and duration, bounded below by its content requirements. Its pitch lines end at the final barline rather than continuing across unused page width.
+With automatic measure packing, the final system is not stretched across the page (confirmed for any number of measures; No Small Wonder mm. 47–48). Each of its measures uses the typical (median) width of earlier measures with the same ACN beat count and duration, bounded below by its content requirements. Its pitch lines end at the final barline rather than continuing across unused page width. If those widths would overfill the line, it is justified like other systems. A hairpin ending at the last barline of a system stops at its capsule, like any other measure-end hairpin; only a hairpin continuing onto the next system runs to the staff edge.
 
 Automatic system packing avoids a lone final measure by moving the preceding measure onto the final system when both fit, without measure-specific breaks or renumbering.

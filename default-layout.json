@@ -30,6 +30,7 @@
   "lyricGap": 14,
   "lyricBackgroundOpacity": 0.85,
   "lyricContinuationMinLength": 28,
+  "condenseRests": "opening",
   "dotRadius": 3.8,
   "capsuleHeight": 14,
   "beatSpacing": 18,

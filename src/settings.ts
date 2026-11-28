@@ -54,6 +54,10 @@ export const defaultLayout = {
   measureNumberSize: 12, measureNumberGap: 10, measureNumberInset: 12,
   pitchLabelSize: 9,
   lyricSize: 14, lyricFontWeight: 500, lyricGap: 14, lyricBackgroundOpacity: 0.85, lyricContinuationMinLength: 28,
+  /** Condense whole-measure rests to one dot and a count: only before the first sung note, or everywhere. */
+  condenseRests: 'opening' as 'opening' | 'all',
+  /** Draw each run of two or more such condensed rests as one traditional multi-measure rest. */
+  multiMeasureRests: false,
   dotRadius: 3.8, capsuleHeight: 14, capsuleEndPadding: 10, beatSpacing: 18, wordDividerPadding: 4,
   sansSerifFont: 'Roboto, sans-serif',
   serifFont: 'Times New Roman, Times, serif',
@@ -73,6 +77,8 @@ export function parseLayout(value: unknown, defaults: LayoutSettings = defaultLa
       if (typeof item !== 'number' || !Number.isFinite(item) || item <= 0) {
         throw new Error(`Layout setting ${key} must be a positive finite number.`);
       }
+    } else if (typeof defaultLayout[field] === 'boolean') {
+      if (typeof item !== 'boolean') throw new Error(`Layout setting ${key} must be true or false.`);
     } else if (key === 'cover') {
       Object.assign(result, { cover: parseCover(item, defaults.cover) });
       continue;
@@ -88,11 +94,20 @@ export function parseLayout(value: unknown, defaults: LayoutSettings = defaultLa
       if (!['standard', 'monochrome', 'pitch-based'].includes(item as string)) {
         throw new Error('Layout setting lineColorMode must be standard, monochrome, or pitch-based.');
       }
+    } else if (key === 'condenseRests') {
+      if (!['opening', 'all'].includes(item as string)) {
+        throw new Error('Layout setting condenseRests must be opening or all.');
+      }
     } else if (key === 'pitchIndexPages') {
       if (!['every', 'even', 'odd'].includes(item as string)) {
         throw new Error('Layout setting pitchIndexPages must be every, even, or odd.');
       }
-    } else if (['leftTitle', 'centerTitle', 'rightTitle', 'centerSubtitle'].includes(key)) {
+    } else if (['leftTitle', 'rightTitle'].includes(key)) {
+      // Corner titles may use two lines, e.g. "Words and music by\nJohn Rutter".
+      if (typeof item !== 'string' || /\r/.test(item) || item.split('\n').length > 2) {
+        throw new Error(`Layout setting ${key} must be a string of at most two lines (or empty).`);
+      }
+    } else if (['centerTitle', 'centerSubtitle'].includes(key)) {
       if (typeof item !== 'string' || /[\r\n]/.test(item)) {
         throw new Error(`Layout setting ${key} must be a single-line string (or empty).`);
       }

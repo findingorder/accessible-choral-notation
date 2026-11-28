@@ -27,6 +27,15 @@ const pageNumberY = 28, pageNumberSize = 14;
 
 export interface SystemPlan { top?: number; right?: number; measures: { number: number; label?: string; width: number }[] }
 
+/** Page 1 is printed on a left-hand page, so later even pages fall on the
+ * right and odd pages on the left: number each page at its outer corner. */
+export function pageNumberShapes(p: LayoutSettings, pageNumber: number): Shape[] {
+  if (pageNumber <= 1) return [];
+  const even = pageNumber % 2 === 0;
+  return [{ kind: 'text', text: String(pageNumber), x: even ? p.width - p.margin : p.margin, y: pageNumberY, size: pageNumberSize,
+    fontFamily: p.serifFont, anchor: even ? 'end' : 'start', role: 'page-number' }];
+}
+
 export function layoutBlankPage(p: LayoutSettings = defaultLayout, pageNumber = 1, plans?: SystemPlan[]): PageScene {
   if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > p.pages) throw new Error('Page number is outside the configured page range.');
   const hasPitchIndex = p.pitchIndexPages === 'every' ||
@@ -42,17 +51,12 @@ export function layoutBlankPage(p: LayoutSettings = defaultLayout, pageNumber = 
       [p.centerTitle, p.width / 2, 'middle'],
       [p.rightTitle, p.width - p.margin, 'end'],
     ] as const) {
-      if (text) shapes.push({ kind: 'text', text, x, y: titleY, size: 16, fontFamily: p.serifFont, anchor });
+      // A second line (corner titles) takes the subtitle's line.
+      text.split('\n').forEach((line, i) => { if (line) shapes.push({ kind: 'text', text: line, x, y: titleY + i * 18, size: 16, fontFamily: p.serifFont, anchor }); });
     }
     if (p.centerSubtitle) shapes.push({ kind: 'text', text: p.centerSubtitle, x: p.width / 2, y: titleY + 18, size: 16, fontFamily: p.serifFont });
   }
-  // Page 1 is printed on a left-hand page, so later even pages fall on the
-  // right and odd pages on the left: number each page at its outer corner.
-  if (pageNumber > 1) {
-    const even = pageNumber % 2 === 0;
-    shapes.push({ kind: 'text', text: String(pageNumber), x: even ? p.width - p.margin : p.margin, y: pageNumberY, size: pageNumberSize,
-      fontFamily: p.serifFont, anchor: even ? 'end' : 'start', role: 'page-number' });
-  }
+  shapes.push(...pageNumberShapes(p, pageNumber));
   const staffHeight = (tenorRange.high - tenorRange.low) * p.semitoneStep;
   for (let system = 0; system < (plans?.length ?? p.systems); system++) {
     const top = plans?.[system].top ?? pageTop + system * p.systemStep;
