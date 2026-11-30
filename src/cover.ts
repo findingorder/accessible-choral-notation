@@ -73,7 +73,9 @@ export function flourishHref(color: string): string {
   return `data:image/png;base64,${out.toString('base64')}`;
 }
 
-export function layoutCover(p: LayoutSettings, measureText: MeasureText): PageScene {
+/** `includesOtherParts`: whether the score carries portions of other parts,
+ * which adds the cover's `otherParts` line to the edition paragraph. */
+export function layoutCover(p: LayoutSettings, measureText: MeasureText, includesOtherParts = false): PageScene {
   const c = p.cover;
   if (!c.title.trim()) throw new Error('Cover requires cover.title in the score layout.');
   const shapes: Shape[] = [];
@@ -108,7 +110,8 @@ export function layoutCover(p: LayoutSettings, measureText: MeasureText): PageSc
 
   // Lower block: imprint, edition, dedication. Anchor its last line near the
   // foot of the page; if it is long, raise everything above it to make room.
-  const paragraphs = [c.imprint, c.edition, c.dedication].filter(text => text.trim()).map(text => expandDateTokens(text.trim(), c.date).split('\n'));
+  const edition = [c.edition.trim(), includesOtherParts ? c.otherParts.trim() : ''].filter(Boolean).join('\n');
+  const paragraphs = [c.imprint, edition, c.dedication].filter(text => text.trim()).map(text => expandDateTokens(text.trim(), c.date).split('\n'));
   const lineStep = 0.31 * inch, groupGap = 0.15 * inch;
   const lowerHeight = paragraphs.reduce((sum, lines) => sum + (lines.length - 1) * lineStep, 0) + Math.max(0, paragraphs.length - 1) * (lineStep + groupGap);
   const lowerStart = Math.min(7.85 * inch, 10.15 * inch - lowerHeight);

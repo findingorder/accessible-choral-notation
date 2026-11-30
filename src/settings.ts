@@ -4,15 +4,18 @@ import type { LineColorMode, NoteColorMode } from './pitch.js';
 export interface CoverSettings {
   color: string; title: string; subtitle: string; article: string; genre: string;
   credits: { role: string; name: string }[];
-  imprint: string; edition: string; dedication: string;
+  imprint: string; edition: string;
+  /** Added to the edition paragraph only when the score includes portions of other parts. */
+  otherParts: string;
+  dedication: string;
   /** Date for {year}/{date} in the cover text: "today" or YYYY-MM-DD. */
   date: string;
 }
 export const defaultCover: CoverSettings = {
   color: '#000000', title: '', subtitle: '', article: 'An', genre: 'Anthem', credits: [],
-  imprint: '', edition: '', dedication: '', date: 'today',
+  imprint: '', edition: '', otherParts: '', dedication: '', date: 'today',
 };
-const coverTextKeys = ['title', 'subtitle', 'article', 'genre', 'imprint', 'edition', 'dedication'] as const;
+const coverTextKeys = ['title', 'subtitle', 'article', 'genre', 'imprint', 'edition', 'otherParts', 'dedication'] as const;
 
 function parseCover(value: unknown, defaults: CoverSettings): CoverSettings {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Layout setting cover must be an object.');
@@ -49,15 +52,19 @@ export const defaultLayout = {
   leftTitle: '', centerTitle: '', rightTitle: '', centerSubtitle: '',
   width: 816, height: 1056, margin: 48, top: 64, firstPageTop: 88,
   systems: 5, systemStep: 190, semitoneStep: 7, guideWidth: 128,
-  measuresPerSystem: 4, musicMeasuresPerSystem: 'auto' as 'auto' | number, measureStartPadding: 12, measureEndPadding: 12,
+  measuresPerSystem: 4, musicMeasuresPerSystem: 'auto' as 'auto' | number,
+  /** Place this many fewer measures on each music staff than would fit, widening the rest. */
+  musicMeasuresBelowFit: 0, measureStartPadding: 12, measureEndPadding: 12,
   staffLineWidth: 0.8, barLineWidth: 0.8,
   measureNumberSize: 12, measureNumberGap: 10, measureNumberInset: 12,
   pitchLabelSize: 9,
   lyricSize: 14, lyricFontWeight: 500, lyricGap: 14, lyricBackgroundOpacity: 0.85, lyricContinuationMinLength: 28,
   /** Condense whole-measure rests to one dot and a count: only before the first sung note, or everywhere. */
   condenseRests: 'opening' as 'opening' | 'all',
-  /** Draw each run of two or more such condensed rests as one traditional multi-measure rest. */
+  /** Draw each run of three or more such condensed rests as one traditional multi-measure rest. */
   multiMeasureRests: false,
+  /** Print opening rest measures that cue another part as that part alone, without ACN staves. */
+  openingCuesAlone: false,
   dotRadius: 3.8, capsuleHeight: 14, capsuleEndPadding: 10, beatSpacing: 18, wordDividerPadding: 4,
   sansSerifFont: 'Roboto, sans-serif',
   serifFont: 'Times New Roman, Times, serif',
@@ -73,7 +80,11 @@ export function parseLayout(value: unknown, defaults: LayoutSettings = defaultLa
   for (const [key, item] of Object.entries(value)) {
     if (!Object.hasOwn(defaultLayout, key)) throw new Error(`Unknown layout setting: ${key}`);
     const field = key as keyof LayoutSettings;
-    if (typeof defaultLayout[field] === 'number') {
+    if (key === 'musicMeasuresBelowFit') {
+      if (typeof item !== 'number' || !Number.isSafeInteger(item) || item < 0) {
+        throw new Error('Layout setting musicMeasuresBelowFit must be a whole number, 0 or more.');
+      }
+    } else if (typeof defaultLayout[field] === 'number') {
       if (typeof item !== 'number' || !Number.isFinite(item) || item <= 0) {
         throw new Error(`Layout setting ${key} must be a positive finite number.`);
       }

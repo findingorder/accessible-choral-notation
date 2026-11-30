@@ -41,9 +41,17 @@ test('a score layout cover overlays the shared cover defaults field by field', a
     assert.equal(settings.cover.color, '#E48312');
     assert.equal(settings.cover.genre, 'Anthem', 'genre still comes from default-layout.json');
     assert.match(settings.cover.edition, /Abridged Edition/);
+    assert.match(settings.cover.otherParts, /diverse and sundry/, 'the other-parts line is a separate default');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('the "other parts" edition line appears only when the score includes portions of other parts', () => {
+  const settings = parseLayout({ cover: { ...cover, edition: 'An *Abridged Edition* showing the *Tenor Part*', otherParts: 'with diverse and sundry portions of other parts' } });
+  assert.ok(!JSON.stringify(layoutCover(settings, measure)).includes('diverse'), 'omitted by default');
+  assert.ok(JSON.stringify(layoutCover(settings, measure, true)).includes('diverse'), 'shown when other parts are present');
+  assert.ok(JSON.stringify(layoutCover(settings, measure)).includes('Abridged'), 'the edition line itself remains');
 });
 
 test('the flourish is recolored by rewriting its palette', () => {

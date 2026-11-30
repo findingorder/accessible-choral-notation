@@ -83,11 +83,34 @@ The first command writes `output/if-ye-love-me-tenor.pdf`, with every page as ve
 
 The working Tallis `.acn.json` has been edited to write out its repeat: source measures 1–26, then 14–25, then 27 (the second ending). Its 39 measures fill nine systems on two pages, with no repeat signs or ending brackets. The unfolded score is numbered consecutively 1–39, with the second pass starting at measure 27. Rehearsal letters C/D recur as C'/D' on the second pass. Reimporting the source resets the repeat expansion. Lyric placement and pair spacing come from common rendering rules; the working score has no per-lyric layout overrides.
 
-Whole-measure rests before the first sung note are drawn as one white dot and a beat count ("× 8"). Set `condenseRests` to `"all"` to condense every whole-measure rest that way (the default is `"opening"`). Set `multiMeasureRests: true` to draw each run of two or more such rests as one traditional multi-measure rest instead: a thick black bar with end strokes and the measure count above it (No Small Wonder, mm. 1–18 → "18"). The run shows only its first measure's number, meter, and directions; a rehearsal mark, repeat, or special barline starts a new run.
+Whole-measure rests before the first sung note are drawn as one white dot and a beat count ("× 8"). Set `condenseRests` to `"all"` to condense every whole-measure rest that way (the default is `"opening"`). Set `multiMeasureRests: true` to draw each run of three or more such rests as one traditional multi-measure rest instead: a thick black bar with end strokes and the measure count above it (No Small Wonder, mm. 1–18 → "18"). The run shows only its first measure's number, meter, and directions; a rehearsal mark, repeat, or special barline starts a new run.
 
-Music pagination is automatic: **`pages` applies only to blank scores and is ignored for music.** `systems` is the maximum number of staffs per page. `musicMeasuresPerSystem` defaults to `"auto"`, packing as many measures as fit at the current dot and lyric spacing; set a positive whole number to impose a maximum. `measuresPerSystem` controls blank scores only. Measures expand for lyrics, and dense music may fit fewer measures on a staff. The last page contains only the staffs needed for the music. With the supplied settings Tallis occupies two pages, despite the blank-page count of four.
+Music pagination is automatic: **`pages` applies only to blank scores and is ignored for music.** `systems` is the maximum number of staffs per page. `musicMeasuresPerSystem` defaults to `"auto"`, packing as many measures as fit at the current dot and lyric spacing; set a positive whole number to impose a maximum. `musicMeasuresBelowFit` (default 0) places that many fewer measures on each staff than would fit, so justification widens the rest; a score that spills onto another page anyway can use it to loosen crowded staffs (No Small Wonder uses 1). `measuresPerSystem` controls blank scores only. Measures expand for lyrics, and dense music may fit fewer measures on a staff. The last page contains only the staffs needed for the music. With the supplied settings Tallis occupies two pages, despite the blank-page count of four.
 
-The initial renderer supports the C3–G+4 tenor range, whole/half-beat dots, sung/rest capsules, word dividers and syllable gaps, lyrics and continuous underscore extensions for sustained syllables, starting measure numbers, rehearsal letters, breath marks (`breathAfter: true` on a sung event), fermatas (`fermata: true`, centered above the capsule), textual directions/dynamics, crescendo/diminuendo hairpins, traditional upper slur/tie arcs, and the source's repeats/endings. A four-dot beat example appears beneath the pitch index for this piece. The companion `.acn-layout.json` supplies all displayed titles; titles appear only on page 1. By default, a word/syllable occupying a two-dot group is centered beneath its own pair, including within a shared capsule, with first-dot centering otherwise. Saved data is validated before rendering. Unsupported subdivisions, multiple lyric verses, or out-of-range pitches fail explicitly. Every lyric starts one pitch space below its own lowest capsule. Sustained syllables and all syllables of a word share a baseline across measures and systems. Unrelated lower notes do not pull other words down. Two-dot note pairs use compact spacing automatically. Geometric and grouping heuristics still need transcriber review; see the prototype notes in `docs/ACN-SPEC.md`.
+The initial renderer supports the C3–G+4 tenor range, whole/half-beat dots, sung/rest capsules, word dividers and syllable gaps, lyrics and continuous underscore extensions for sustained syllables, starting measure numbers, rehearsal letters, breath marks (`breathAfter: true` on a sung event), fermatas (`fermata: true` on a note or rest, centered above the capsule), textual directions/dynamics, crescendo/diminuendo hairpins, traditional upper slur/tie arcs, and the source's repeats/endings. A four-dot beat example appears beneath the pitch index for this piece. The companion `.acn-layout.json` supplies all displayed titles; titles appear only on page 1. By default, a word/syllable occupying a two-dot group within its measure is centered beneath its own pair, including within a shared capsule. A syllable whose dot is a capsule by itself is centered under that dot. Any other syllable starts at its first dot's left edge. Saved data is validated before rendering. Unsupported subdivisions, multiple lyric verses, or out-of-range pitches fail explicitly. Every lyric starts one pitch space below its own lowest capsule. Sustained syllables and all syllables of a word share a baseline across measures and systems. Unrelated lower notes do not pull other words down. Two-dot note pairs use compact spacing automatically. Geometric and grouping heuristics still need transcriber review; see the prototype notes in `docs/ACN-SPEC.md`.
+
+## Cues from other parts
+
+A score may show portions of another part, such as a soloist, to help with entrances: `part.cues` in the `.acn.json` holds that part's notes for chosen measures in traditional terms (spelled pitches, note values, lyrics, ties and slurs). Each cued measure is drawn as a very small treble stave above the ACN staff, aligned with the ACN beats, while the singer's own rests stay as capsules below. Cued measures are not condensed into rest counts or multi-measure rests. Marks above the staff move up over the cue. Cues do not sound in the MIDI/MP3 output. They cannot yet be combined with divisi voices. First use: O Holy Night (Clydesdale), soloist before the tenor entrances. See ACN-SPEC, "Cue staves".
+
+Set `openingCuesAlone: true` in the score layout to print opening rest measures that have a cue as the other part alone, with no ACN staff. The pitch index and ACN staff then start at the next measure (As the Dark Awaits the Dawn, mm. 1–10).
+
+## Listen to the notes
+
+```sh
+npm start -- -r score.acn.json --midi    # also writes score.mid
+npm start -- -r score.acn.json --audio   # also writes score.mid and score.mp3
+```
+
+`--midi` (`-m`) writes a Standard MIDI File beside the PDF; `--audio` (`-a`) also synthesizes an MP3 from it. Audio needs FluidSynth, a General MIDI soundfont (found in the usual system locations, or set `ACN_SOUNDFONT`), and ffmpeg. None of these are bundled. The MIDI export (`src/midi.ts`) is a pure transformation of the saved score; `src/audio.ts` runs the external tools.
+
+The notes sound on General MIDI "Choir Aahs": pitch and rhythm only, no words. These are playback choices, not notation rules:
+
+- Playback starts at the first measure with a sung note, so a long tacet opening is skipped. That measure's rests remain as a lead-in.
+- Tempo is the first metronome mark (default quarter = 100), held constant. Tempo words such as *rit.* and *a tempo* are not interpreted.
+- Tied notes sound as one note. Each divisi voice has its own MIDI channel.
+- A fermata holds its note or rest 1.75 times as long and delays what follows. A breath shortens the note before it slightly.
+- Dynamics set loudness (*p* = 56 … *f* = 98 MIDI velocity). Hairpins ramp toward the dynamic at their end, or by one level when none follows.
 
 ## Front cover
 
@@ -102,15 +125,17 @@ When a score's `.acn-layout.json` has a `cover` with a nonempty `title`, the PDF
   "genre": "Anthem",
   "credits": [{ "role": "Composed by", "name": "M^r. Howells" }],
   "imprint": "*Dallas.* Edited and Printed by *M^r P. Russell*\nin …",
-  "edition": "An *Abridged Edition* showing the *Tenor Part*\nwith diverse and sundry portions of other parts meet to deduce reckoning",
+  "edition": "An *Abridged Edition* showing the *Tenor Part*",
+  "otherParts": "with diverse and sundry portions of other parts meet to deduce reckoning",
   "dedication": "For the Tenors of the Chancel Choir of *…*\nThis year of our Lord *{year}* {date}",
   "date": "today"
 }
 ```
 
 - **Markup:** `*…*` switches the script paragraphs (and names) to the roman face; `^letters` are superscript (`M^r.` puts the period under the raised r). `\n` breaks lines.
-- **Dates:** `{year}` becomes the year in Roman numerals and `{date}` its liturgical expression, e.g. "on the Saturday" / "in the Twenty-Fifth Week after Pentecost" (with the line break), "on the First Sunday of Advent", or "on the first day of Lent". `date` is `"today"` (the day of rendering) or a fixed `YYYY-MM-DD`. See `src/liturgical.ts`.
-- **Defaults:** `default-layout.json` holds the generic defaults (`article`, `genre`, `edition`). The score's `cover` overlays them field by field. Keep personal text, such as the imprint and dedication, in the score layout, not in this repository.
+- **Dates:** `{year}` becomes the year in Roman numerals and `{date}` its liturgical expression after the seasons of the 1928 Book of Common Prayer: Advent, Christmastide, Epiphanytide, Pre-Lent, Lent, Passiontide, Eastertide, Ascensiontide, Whitsuntide, and Trinitytide. Sundays use the book's names. Examples: "on the Saturday" / "in the Last Week of Trinitytide" (with the line break), "on the Twenty-Fourth Sunday after Trinity", "on Septuagesima Sunday", or "on the first day of Lent". `date` is `"today"` (the day of rendering) or a fixed `YYYY-MM-DD`. Full rules, sources, and every phrase form: `docs/LITURGICAL-DATES.md`.
+- **Other parts:** `otherParts` is added as a second line of the edition paragraph when the score includes portions of other parts (`part.cues`, below).
+- **Defaults:** `default-layout.json` holds the generic defaults (`article`, `genre`, `edition`, `otherParts`). The score's `cover` overlays them field by field. Keep personal text, such as the imprint and dedication, in the score layout, not in this repository.
 - **Layout:** long titles wrap to two balanced lines and then shrink. Long lower text raises the upper part of the cover. Overlong lines scale down to fit.
 - **Fonts:** Baskerville Old Face, Palace Script MT, and Old English Text MT are resolved from installed fonts through Fontconfig, then embedded in the PDF. They are not bundled. The SVG relies on installed fonts.
 
@@ -212,6 +237,7 @@ Complex notation outside the reference use case should be deferred until the cor
 │   ├── ACN-SPEC.md            # evolving notation specification
 │   ├── ARCHITECTURE.md        # proposed software architecture
 │   ├── DECISIONS.md           # decisions already made
+│   ├── LITURGICAL-DATES.md    # cover dates in the 1928 Prayer Book seasons
 │   └── PROJECT-HANDOFF.md     # project history and current handoff state
 ├── reference/
 │   ├── But Thanks Be to God.pdf
@@ -226,8 +252,8 @@ ACN should reduce the decoding burden for a singer. The software should therefor
 
 ## Assisted PDF transcription (draft)
 
-The first PDF trial is saved in the external score library (git-ignored `acn-scores/Rachmaninoff - Bogoroditse Devo/`). Its `output/bogoroditsye-devo-tenors.acn.json` contains English lyrics and both Tenor lines, with source-reading and review records under `transcription/`. It was transcribed visually by the agent; there is no automatic PDF import command.
+The first PDF trial is saved in the external score library (git-ignored `acn-scores/Rachmaninoff - Bogoroditse Devo/`). Its `output/bogoroditse-devo-tenor.acn.json` is transcribed from the original rehearsal-score scan, with phonetic lyrics, both Tenor lines on one grid, and a front cover. The source reading and review records are `pdf-reading.json` and `review.json` in the piece folder. The earlier downloaded-edition drafts are under `Archive/`. It was transcribed visually by the agent; there is no automatic PDF import command.
 
-The saved model now permits `part.additionalVoices`, preserving independent rhythms with common measure timelines. The user's requested display is simultaneous capsules on one pitch grid. Shared-grid rendering aligns independent rhythms, merges coincident unison shapes, and prints matching lyrics once; meter changes are supported with dotted examples below their first measures. The draft preserves 4/4–6/4–4/4, the incomplete opening measure, dynamic text, phrasing, a breath and the final fermata. Fourteen hairpins per voice are saved with visually inferred musical endpoints recorded for review. Tenuto still needs transcription support.
+The saved model now permits `part.additionalVoices`, preserving independent rhythms with common measure timelines. The user's requested display is simultaneous capsules on one pitch grid. Shared-grid rendering aligns independent rhythms, merges coincident unison shapes, and prints matching lyrics once; meter changes are supported with a beat-count capsule ("6 × ●") below their first measures. The draft preserves 4/4–6/4–4/4, the incomplete opening measure, dynamic text, phrasing, a breath and the final fermata. Fourteen hairpins per voice are saved with visually inferred musical endpoints recorded for review. Tenuto still needs transcription support.
 
 Hairpins are stored in `part.hairpins` (and independently in each additional voice) as `{ kind: "crescendo" | "diminuendo", from: { measure, onset }, to: { measure, onset } }`. Onsets are exact whole-note fractions. The renderer draws black wedges above the highest pitch in the span, with a translucent white background and continuous opening across system/page breaks. Native MuseScore hairpin import remains future work.

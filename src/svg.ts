@@ -7,7 +7,7 @@ function escapeXml(value: string): string {
 function renderShapeBody(s: Shape): string {
   switch (s.kind) {
     case 'path': return `<path d="${escapeXml(s.d)}" fill="${escapeXml(s.fill)}"/>`;
-    case 'line': return `<line x1="${s.x1}" y1="${s.y1}" x2="${s.x2}" y2="${s.y2}" stroke="${escapeXml(s.color)}" stroke-width="${s.width}"/>`;
+    case 'line': return `<line x1="${s.x1}" y1="${s.y1}" x2="${s.x2}" y2="${s.y2}" stroke="${escapeXml(s.color)}" stroke-width="${s.width}"${s.dash ? ` stroke-dasharray="${escapeXml(s.dash)}"` : ''}/>`;
     case 'rect': return `<rect x="${s.x}" y="${s.y}" width="${s.width}" height="${s.height}" fill="${escapeXml(s.fill)}"${s.opacity === undefined ? '' : ` fill-opacity="${s.opacity}"`}${s.radius === undefined ? '' : ` rx="${s.radius}"`}${s.stroke === undefined ? '' : ` stroke="${escapeXml(s.stroke)}" stroke-width="${s.strokeWidth ?? 1}"`}/>`;
     case 'ellipse': return `<ellipse cx="${s.x}" cy="${s.y}" rx="${s.rx}" ry="${s.ry}" fill="${escapeXml(s.fill ?? 'white')}" stroke="${escapeXml(s.stroke ?? '#666666')}" stroke-width="0.7"/>`;
     case 'image': return `<image x="${s.x}" y="${s.y}" width="${s.width}" height="${s.height}" preserveAspectRatio="none" xlink:href="${escapeXml(s.href)}"/>`;

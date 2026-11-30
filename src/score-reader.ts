@@ -1,4 +1,4 @@
-import { addTime, compareTime, equalTime, rational, type AcnScore, type Rational } from './score.js';
+import { addTime, compareTime, cueMidi, equalTime, rational, type AcnScore, type Rational } from './score.js';
 
 function requireValue(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`Invalid ACN score: ${message}`);
@@ -34,7 +34,7 @@ export function parseScore(value: unknown): AcnScore {
       requireValue(e && ['note', 'rest'].includes(e.kind) && typeof e.id === 'string' && e.id && !ids.has(e.id), `measure ${m.number} event identity`);
       ids.add(e.id);
       requireValue(e.breathAfter === undefined || (e.kind === 'note' && typeof e.breathAfter === 'boolean'), `event ${e.id}: breathAfter must be a boolean on a sung note`);
-      requireValue(e.fermata === undefined || (e.kind === 'note' && typeof e.fermata === 'boolean'), `event ${e.id}: fermata must be a boolean on a sung note`);
+      requireValue(e.fermata === undefined || typeof e.fermata === 'boolean', `event ${e.id}: fermata must be a boolean`);
       fraction(e.onset, `event ${e.id} onset`);
       fraction(e.duration, `event ${e.id} duration`, true);
       requireValue(equalTime(e.onset, cursor), `event ${e.id} overlaps or leaves a gap`);
@@ -92,6 +92,49 @@ export function parseScore(value: unknown): AcnScore {
     for (const h of score.part.hairpins) {
       requireValue(h && ['crescendo', 'diminuendo'].includes(h.kind), 'invalid hairpin kind');
       requireValue(compareTime(absolute(h.from), absolute(h.to)) < 0, 'hairpin must have positive duration');
+    }
+  }
+  if (score.part.cues !== undefined) {
+    requireValue(Array.isArray(score.part.cues), 'cues must be an array');
+    requireValue(!score.part.additionalVoices?.length, 'cues are not yet supported together with additional voices');
+    const shown = new Set<number>();
+    // Traditional note values the cue engraver draws: plain and single-dotted
+    // whole through sixteenth (as whole-note fractions).
+    const values = new Set(['1/1', '1/2', '1/4', '1/8', '1/16', '3/2', '3/4', '3/8', '3/16']);
+    for (const cue of score.part.cues) {
+      requireValue(cue && typeof cue.name === 'string' && cue.clef === 'treble' && Array.isArray(cue.measures) && cue.measures.length > 0 && Array.isArray(cue.spans), 'cue must have a name, a treble clef, measures, and spans');
+      const cueIds = new Map<string, { kind: string; midi?: number; index: number }>();
+      let previous = 0;
+      for (const cm of cue.measures) {
+        const measure = score.part.measures.find(m => m.number === cm?.measure);
+        requireValue(measure && cm.measure > previous, `cue ${cue.name}: measures must exist and increase`);
+        requireValue(!shown.has(cm.measure), `measure ${cm.measure} has more than one cue`);
+        shown.add(cm.measure);
+        previous = cm.measure;
+        requireValue(Number.isInteger(cm.keySignature) && Math.abs(cm.keySignature) <= 7, `cue measure ${cm.measure} key signature`);
+        requireValue(Array.isArray(cm.events) && cm.events.length > 0, `cue measure ${cm.measure} events`);
+        let cursor = rational(0);
+        for (const e of cm.events) {
+          requireValue(e && ['note', 'rest'].includes(e.kind) && typeof e.id === 'string' && e.id && !ids.has(e.id) && !cueIds.has(e.id), `cue measure ${cm.measure} event identity`);
+          fraction(e.onset, `cue event ${e.id} onset`);
+          fraction(e.duration, `cue event ${e.id} duration`, true);
+          requireValue(equalTime(e.onset, cursor), `cue event ${e.id} overlaps or leaves a gap`);
+          cursor = addTime(cursor, e.duration);
+          const fill = equalTime(e.onset, rational(0)) && equalTime(e.duration, measure.duration) && e.kind === 'rest';
+          requireValue(fill || values.has(`${e.duration.numerator}/${e.duration.denominator}`), `cue event ${e.id}: unsupported note value`);
+          if (e.kind === 'note') requireValue(e.pitch && 'CDEFGAB'.includes(e.pitch.step) && e.pitch.step.length === 1 && [-1, 0, 1].includes(e.pitch.alter) && Number.isInteger(e.pitch.octave), `cue event ${e.id} pitch`);
+          requireValue(Array.isArray(e.lyrics) && e.lyrics.length <= 1 && (e.kind === 'note' || e.lyrics.length === 0), `cue event ${e.id} lyrics`);
+          for (const lyric of e.lyrics) requireValue(lyric && typeof lyric.text === 'string' && lyric.verse === 1 && ['single', 'begin', 'middle', 'end'].includes(lyric.syllabic), `cue event ${e.id} lyric`);
+          cueIds.set(e.id, { kind: e.kind, midi: e.pitch && cueMidi(e.pitch), index: cueIds.size });
+        }
+        requireValue(equalTime(cursor, measure.duration), `cue measure ${cm.measure} events do not fill its duration`);
+      }
+      for (const id of cueIds.keys()) ids.add(id);
+      for (const span of cue.spans) {
+        const from = cueIds.get(span?.from), to = cueIds.get(span?.to);
+        requireValue(span && ['tie', 'slur'].includes(span.kind) && from && to && from.index < to.index && from.kind === 'note' && to.kind === 'note', `cue ${cue.name}: invalid span`);
+        if (span.kind === 'tie') requireValue(to.index === from.index + 1 && from.midi === to.midi, `cue ${cue.name}: tie must connect consecutive notes at the same pitch`);
+      }
     }
   }
   if (score.part.additionalVoices !== undefined) {

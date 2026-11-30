@@ -1,9 +1,13 @@
-// Liturgical date phrases for covers, after the 1979 Book of Common Prayer
-// seasons as the user's covers express them. A liturgical week starts on Sunday:
-// "the Fifth Week after Epiphany" is the week beginning on the Fifth Sunday after
-// Epiphany. Confirmed by the example covers: weeks after Epiphany and Pentecost,
-// "Last Week after Pentecost", "First Week of Lent", "first day of Lent".
-// Other seasons and feast names are provisional.
+// Liturgical date phrases for covers, after the seasons of the 1928 (American)
+// Book of Common Prayer, whose Collects are grouped under ADVENT SEASON,
+// CHRISTMASTIDE, EPIPHANY SEASON, PRE-LENTEN SEASON, LENTEN SEASON, PASSIONTIDE,
+// EASTERTIDE, ASCENSIONTIDE, WHITSUNTIDE, and TRINITY SEASON. Seasons are named
+// with "-tide" (Epiphanytide, Trinitytide), except Advent, Pre-Lent, and Lent.
+// Sundays take the book's names ("the Twenty-Fourth Sunday after Trinity",
+// "Septuagesima Sunday", "the Sunday next before Advent"). A week starts on
+// Sunday: "the Fifth Week of Epiphanytide" begins on the Fifth Sunday after the
+// Epiphany. The final week before Advent is "the Last Week of Trinitytide".
+// Full rules and sources: docs/LITURGICAL-DATES.md.
 
 const day = 86_400_000;
 const utc = (y: number, m: number, d: number): number => Date.UTC(y, m - 1, d);
@@ -33,44 +37,74 @@ export function romanNumeral(n: number): string {
 }
 
 /**
- * "on the Saturday\nin the Twenty-Fifth Week after Pentecost", "on the Fifth
- * Sunday after Epiphany", "on the first day of Lent", ... The line break, when
- * present, separates the day from its week, as on the example covers.
+ * "on the Saturday\nin the Last Week of Trinitytide", "on the Fifth Sunday after
+ * the Epiphany", "on Septuagesima Sunday", ... The line break, when present,
+ * separates the day from its week, as on the example covers.
  */
 export function liturgicalDate(year: number, month: number, date: number): string {
   const t = utc(year, month, date), weekday = new Date(t).getUTCDay(), name = weekdays[weekday];
-  const e = easter(year), ash = e - 46 * day, pentecost = e + 49 * day, adventStart = advent(year);
-  const inWeek = (week: string): string => weekday === 0 ? `on the ${week.replace(/Week/, 'Sunday')}` : `on the ${name}\nin the ${week}`;
+  const e = easter(year), adventStart = advent(year);
+  const after = (n: number): number => e + n * day;
   const sundaysSince = (start: number): number => Math.floor(days(start, t) / 7);
-  // Christmas through Epiphany: the Twelve Days, then Epiphany itself.
+  const weekOf = (week: string): string => `on the ${name}\nin ${week}`;
+  // Advent Sunday is the nearest Sunday to St. Andrew (30 Nov).
+  if (t >= adventStart && !(month === 12 && date >= 24)) {
+    const n = sundaysSince(adventStart) + 1;
+    return weekday === 0 ? `on the ${ordinal(n)} Sunday in Advent` : weekOf(`the ${ordinal(n)} Week of Advent`);
+  }
+  // Christmastide: Christmas Day through the Twelve Days.
   if (month === 12 && date === 24) return 'on Christmas Eve';
   if (month === 12 && date === 25) return 'on Christmas Day';
   if (month === 12 && date > 25) return `on the ${ordinal(date - 24)} Day of Christmas`;
   if (month === 1 && date <= 5) return `on the ${ordinal(date + 7)} Day of Christmas`;
+  // Epiphanytide: from the Epiphany until Septuagesima, nine weeks before Easter.
+  const septuagesima = after(-63), ash = after(-46), passion = after(-14), palm = after(-7);
   if (month === 1 && date === 6) return 'on the Feast of the Epiphany';
-  if (t >= adventStart) return inWeek(`${ordinal(sundaysSince(adventStart) + 1)} Week of Advent`);
-  if (t < ash) {
-    // Weeks after Epiphany count from the first Sunday after 6 January.
+  if (t < septuagesima) {
     const epiphany = utc(year, 1, 6), first = epiphany + (7 - new Date(epiphany).getUTCDay()) * day;
-    if (t < first) return `on the ${name} after Epiphany`;
-    // The week before Ash Wednesday (always a Wednesday) is the "Last Week".
-    return inWeek(t >= ash - 3 * day ? 'Last Week after Epiphany' : `${ordinal(sundaysSince(first) + 1)} Week after Epiphany`);
+    if (t < first) return `on the ${name} after the Epiphany`;
+    const n = sundaysSince(first) + 1;
+    return weekday === 0 ? `on the ${ordinal(n)} Sunday after the Epiphany` : weekOf(`the ${ordinal(n)} Week of Epiphanytide`);
   }
+  // Pre-Lent: the weeks of Septuagesima, Sexagesima, and Quinquagesima.
+  if (t < ash) {
+    const sunday = ['Septuagesima', 'Sexagesima', 'Quinquagesima'][sundaysSince(septuagesima)];
+    return weekday === 0 ? `on ${sunday} Sunday` : weekOf(`the Week of ${sunday}`);
+  }
+  // Lent until Passion Sunday, the Fifth Sunday in Lent.
   if (t === ash) return 'on the first day of Lent';
-  const palm = e - 7 * day;
   if (t < ash + 4 * day) return `on the ${name} after Ash Wednesday`;
-  if (t < palm) return inWeek(`${ordinal(sundaysSince(ash + 4 * day) + 1)} Week of Lent`);
-  if (t < e) return ['on Palm Sunday', 'on the Monday in Holy Week', 'on the Tuesday in Holy Week', 'on the Wednesday in Holy Week', 'on Maundy Thursday', 'on Good Friday', 'on Holy Saturday'][days(palm, t)];
+  if (t < passion) {
+    const n = sundaysSince(ash + 4 * day) + 1;
+    return weekday === 0 ? `on the ${ordinal(n)} Sunday in Lent` : weekOf(`the ${ordinal(n)} Week of Lent`);
+  }
+  // Passiontide: Passion Sunday through Easter Even.
+  if (t === passion) return 'on Passion Sunday';
+  if (t < palm) return weekOf('the First Week of Passiontide');
+  if (t < e) return ['on Palm Sunday', 'on the Monday before Easter', 'on the Tuesday before Easter', 'on the Wednesday before Easter',
+    'on Maundy Thursday', 'on Good Friday', 'on Easter Even'][days(palm, t)];
+  // Eastertide: Easter Day until Ascension Day, forty days after Easter.
+  const ascension = after(39), whitsunday = after(49), trinity = after(56);
   if (t === e) return 'on Easter Day';
-  if (t === e + 39 * day) return 'on Ascension Day';
-  if (t < e + 7 * day) return `on the ${name} in Easter Week`;
-  if (t < pentecost) return inWeek(`${ordinal(sundaysSince(e) + 1)} Week of Easter`);
-  if (t === pentecost) return 'on the Day of Pentecost';
-  if (t < pentecost + 7 * day) return `on the ${name} in the Week of Pentecost`;
-  if (t === pentecost + 7 * day) return 'on Trinity Sunday';
-  // Season after Pentecost; its final week, before Advent, is the "Last Week".
-  if (t >= adventStart - 7 * day) return inWeek('Last Week after Pentecost');
-  return inWeek(`${ordinal(sundaysSince(pentecost))} Week after Pentecost`);
+  if (t < after(7)) return `on the ${name} in Easter Week`;
+  if (t < ascension) {
+    const n = sundaysSince(e);
+    if (weekday === 0) return n === 5 ? 'on Rogation Sunday' : `on the ${ordinal(n)} Sunday after Easter`;
+    return weekOf(`the ${ordinal(n)} Week of Eastertide`);
+  }
+  // Ascensiontide: Ascension Day until Whitsunday.
+  if (t === ascension) return 'on Ascension Day';
+  if (t < ascension + 3 * day) return `on the ${name} after Ascension Day`;
+  if (t < whitsunday) return weekday === 0 ? 'on the Sunday after Ascension Day' : weekOf('Ascensiontide');
+  // Whitsuntide: Whitsunday and Whitsun Week.
+  if (t === whitsunday) return 'on Whitsunday';
+  if (t < trinity) return `on the ${name} in Whitsun Week`;
+  // Trinitytide: Trinity Sunday until Advent; its final week is the "Last Week".
+  if (t === trinity) return 'on Trinity Sunday';
+  if (t < trinity + 7 * day) return weekOf('the Week of Trinity Sunday');
+  if (t >= adventStart - 7 * day) return weekday === 0 ? 'on the Sunday next before Advent' : weekOf('the Last Week of Trinitytide');
+  const n = sundaysSince(trinity);
+  return weekday === 0 ? `on the ${ordinal(n)} Sunday after Trinity` : weekOf(`the ${ordinal(n)} Week of Trinitytide`);
 }
 
 /** Expand {year} and {date} for a cover date: "today" or YYYY-MM-DD. */

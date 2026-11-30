@@ -2,7 +2,7 @@ import { defaultLayout, type LayoutSettings } from './settings.js';
 import { lineColor, noteColor, octave, pitchName, tenorRange } from './pitch.js';
 
 export type Shape = (
-  | { kind: 'line'; x1: number; y1: number; x2: number; y2: number; color: string; width: number }
+  | { kind: 'line'; x1: number; y1: number; x2: number; y2: number; color: string; width: number; /** SVG stroke-dasharray, e.g. a dotted line. */ dash?: string }
   | { kind: 'rect'; x: number; y: number; width: number; height: number; fill: string; opacity?: number; radius?: number; stroke?: string; strokeWidth?: number }
   | { kind: 'ellipse'; x: number; y: number; rx: number; ry: number; fill?: string; stroke?: string }
   | { kind: 'text'; x: number; y: number; text: string; size: number; fontFamily?: string; anchor?: 'start' | 'middle' | 'end'; italic?: boolean; bold?: boolean; fontWeight?: number; fill?: string }

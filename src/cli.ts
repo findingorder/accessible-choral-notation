@@ -11,6 +11,8 @@ import { renderSvg } from './svg.js';
 import { renderPdf, type PdfPage } from './pdf.js';
 import { layoutCover } from './cover.js';
 import { appendClefChart } from './clef-chart.js';
+import { scoreToMidi } from './midi.js';
+import { renderMp3 } from './audio.js';
 import { readMuseScore, importMuseScore, importMuseScoreTitles } from './musescore.js';
 import { parseTime, compareTime, rational } from './score.js';
 
@@ -27,11 +29,14 @@ try {
       layout: { type: 'string', short: 'l' },
       output: { type: 'string', short: 'o' },
       svg: { type: 'boolean', short: 'g' },
+      midi: { type: 'boolean', short: 'm' },
+      audio: { type: 'boolean', short: 'a' },
       help: { type: 'boolean', short: 'h' },
     },
     allowPositionals: false,
   });
   if ([values.blank, values.input, values.render].filter(Boolean).length > 1) throw new Error('--blank, --input, and --render cannot be combined.');
+  if ((values.midi || values.audio) && !values.render) throw new Error('--midi and --audio require --render.');
   if (values.help) {
     console.log(`Usage: npm start -- --blank [--layout overrides.json] [--output output.svg]
        npm start -- --render score.acn.json [--layout score.acn-layout.json]
@@ -46,9 +51,11 @@ try {
   --layout, -l <file>  Partial overrides for "default-layout.json"
   --output, -o <file>  Output base: .svg for rendering, .acn.json for import
   --svg,    -g         Also keep the per-page SVG files (removed by default)
+  --midi,   -m         With --render, also write a MIDI file for listening (.mid)
+  --audio,  -a         With --render, also write an MP3 (needs FluidSynth, a GM soundfont, and ffmpeg)
   --help,   -h         Show this help
 
-Rendering writes a single multipage PDF named after the output base. When the score layout sets cover.title, the PDF begins with a front cover, which is also written on its own as -cover.pdf. With --svg, one SVG per page is also kept (-page-1.svg, -page-2.svg, etc., and -cover.svg); otherwise any such SVGs for that output base are deleted once the PDF is written. Generated files are overwritten on each run.`);
+Rendering writes a single multipage PDF named after the output base. When the score layout sets cover.title, the PDF begins with a front cover, which is also written on its own as -cover.pdf. With --svg, one SVG per page is also kept (-page-1.svg, -page-2.svg, etc., and -cover.svg); otherwise any such SVGs for that output base are deleted once the PDF is written. With --midi or --audio, the notes are also written for listening, on a choir "Aah" sound, starting at the first measure with a sung note. Generated files are overwritten on each run.`);
   } else if (values.input) {
     if (values.blank) throw new Error('--blank and --input cannot be combined.');
     const native = await readMuseScore(values.input);
@@ -101,7 +108,9 @@ Rendering writes a single multipage PDF named after the output base. When the sc
     // The front cover precedes the music in the full PDF (page 1 of the music
     // is then a left-hand page). It is also written on its own, e.g. for card stock.
     if (score && settings.cover.title.trim()) {
-      const cover = layoutCover(settings, createTextMeasurer());
+      // The cover's otherParts line appears when the score shows portions of
+      // other parts as cues.
+      const cover = layoutCover(settings, createTextMeasurer(), !!score.part.cues?.length);
       const coverSvg = renderSvg(cover, embeddedFontCss(cover));
       const coverPage = { svg: coverSvg, width: settings.width, height: settings.height };
       const coverBase = output.slice(0, -4) + '-cover';
@@ -112,6 +121,17 @@ Rendering writes a single multipage PDF named after the output base. When the sc
       await writeFile(coverBase + '.pdf', await renderPdf([coverPage]));
       console.log(`Wrote ${coverBase}.pdf`);
       pdfPages.unshift(coverPage);
+    }
+    // Listening files: MIDI, and optionally an MP3 synthesized from it.
+    if (score && (values.midi || values.audio)) {
+      const midiOutput = output.slice(0, -4) + '.mid';
+      await writeFile(midiOutput, scoreToMidi(score));
+      console.log(`Wrote ${midiOutput}`);
+      if (values.audio) {
+        const mp3Output = output.slice(0, -4) + '.mp3';
+        await renderMp3(midiOutput, mp3Output);
+        console.log(`Wrote ${mp3Output}`);
+      }
     }
     const pdfOutput = output.slice(0, -4) + '.pdf';
     await writeFile(pdfOutput, await renderPdf(pdfPages));
