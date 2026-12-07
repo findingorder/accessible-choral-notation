@@ -53,6 +53,11 @@ export interface ScoreMeasure {
   sourceNumber?: number;
   /** Earlier ACN measure copied when unfolding a repeat; does not change numbering. */
   repeatOf?: number;
+  /**
+   * An incomplete opening measure (anacrusis). It counts toward measure
+   * numbering, so the next measure is 2, but its own number is not displayed.
+   */
+  pickup?: boolean;
   duration: Rational;
   meter: { numerator: number; denominator: number };
   keySignature: number;

@@ -609,6 +609,23 @@ test('parenthesized breaths enclose the comma in parentheses and reserve room fo
   assert.equal(shapes.filter(shape => shape.role === 'capsule').length, 2, 'a parenthesized breath also ends its capsule');
 });
 
+test('a pickup measure counts toward numbering but shows no measure number', () => {
+  const s = small([[[1, null]], [[4, 60, 'one']], [[4, 62, 'two']]]);
+  const [pickup] = s.part.measures;
+  pickup.duration = { numerator: 1, denominator: 4 };
+  pickup.events[0].duration = { numerator: 1, denominator: 4 };
+  pickup.pickup = true;
+  const numbers = (p) => draw(s, p).flatMap(page => page.shapes).filter(shape => shape.role === 'measure-number').map(shape => shape.text);
+  assert.deepEqual(numbers({ ...settings, musicMeasuresPerSystem: 1 }), ['2', '3'], 'the pickup system is unnumbered; the next measure is 2');
+  assert.deepEqual(numbers({ ...settings, musicMeasuresPerSystem: 2 }), ['3']);
+  s.part.measures[1].pickup = true;
+  assert.throws(() => draw(s), /pickup/);
+  s.part.measures[1].pickup = undefined;
+  pickup.duration = { numerator: 1, denominator: 1 };
+  pickup.events[0].duration = { numerator: 1, denominator: 1 };
+  assert.throws(() => draw(s), /pickup/, 'a pickup must be shorter than its meter');
+});
+
 test('fermatas center over the containing capsule and follow its marked system segment', () => {
   const s = small([[[2, 60, 'hold'], [2, 60]], [[4, 60, 'on']]]);
   const held = s.part.measures[0].events[1];

@@ -369,7 +369,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   const breathSize = 3 * p.capsuleHeight, breathGap = 4;
   const breathWidth = measureText(',', breathSize, p.serifFont);
   // A parenthesized breath encloses the same comma in smaller parentheses.
-  const parenSize = 0.6 * breathSize, parenWidth = measureText('(', parenSize, p.serifFont);
+  const parenSize = 0.5 * breathSize, parenWidth = measureText('(', parenSize, p.serifFont);
   const breathSpace = (e: { event: ScoreEvent }): number => e.event.breathAfter ?
     breathWidth + 2 * breathGap + (e.event.breathAfter === 'parenthesized' ? 2 * parenWidth : 0) : 0;
   if (p.systems > 1 && p.systemStep < staffHeight + 36) throw new Error('Music needs more space between systems for lyrics and markings. Increase systemStep or reduce systems/semitoneStep.');
@@ -836,7 +836,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   const pages: PageScene[] = [];
   for (let n = 1; n <= pageCount; n++) {
     const onPage = systems.filter(s => s.page === n);
-    const plans: SystemPlan[] = onPage.map(s => ({ top: s.top, right: s.right, measures: s.measures.map(m => ({ number: m.source.number, label: measureLabel(m.source), width: m.width })) }));
+    const plans: SystemPlan[] = onPage.map(s => ({ top: s.top, right: s.right, measures: s.measures.map(m => ({ number: m.source.number, label: m.source.pickup ? '' : measureLabel(m.source), width: m.width })) }));
     const scene = layoutBlankPage({ ...p, pages: pageCount }, n, plans);
     scene.title = [p.centerTitle, p.centerSubtitle].filter(Boolean).join(' — ') || 'Accessible Choral Notation';
     const pageFirst = onPage[0].measures[0].source, pageLast = onPage.at(-1)!.measures.at(-1)!.source;
@@ -917,7 +917,9 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
         target.push({ kind: 'text', text, x, y: y(e) - dy, size, fontFamily: p.serifFont,
           anchor: 'start', fill: '#000000', role, eventId: e.event.id });
       };
-      const parenDy = breathSize * 0.35 + parenSize * 0.1;
+      // Center the parentheses on the comma's ink, which sits slightly below its
+      // baseline; a parenthesis's ink centers about a quarter em above its own.
+      const parenDy = breathSize * (0.35 - 0.05) - parenSize * 0.25;
       if (parenthesized) { mark('(', parenSize, parenDy, 'breath-paren'); x += parenWidth; }
       mark(',', breathSize, breathSize * 0.35, 'breath-mark');
       if (parenthesized) { x += breathWidth; mark(')', parenSize, parenDy, 'breath-paren'); }
