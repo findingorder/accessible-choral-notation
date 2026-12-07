@@ -79,13 +79,73 @@ npm start -- -r output/if-ye-love-me-tenor.acn.json \
   -l my-settings.acn-layout.json -o output/tallis.svg
 ```
 
-The first command writes `output/if-ye-love-me-tenor-page-1.svg`, `output/if-ye-love-me-tenor-page-2.svg`, and `output/if-ye-love-me-tenor.pdf`. SVGs are the page images; no PNGs are generated. The PDF contains both pages as vectors. The original MuseScore file is not needed to render a saved score.
+The first command writes `output/if-ye-love-me-tenor.pdf`, with every page as vectors; no PNGs are generated. The PDF is composed from in-memory SVG pages. Add `--svg` (`-g`) to also keep them as `output/if-ye-love-me-tenor-page-1.svg`, `-page-2.svg`, … (and `-cover.svg`). Without it, any such SVGs left from earlier runs for that output name are deleted. The original MuseScore file is not needed to render a saved score.
 
 The working Tallis `.acn.json` has been edited to write out its repeat: source measures 1–26, then 14–25, then 27 (the second ending). Its 39 measures fill nine systems on two pages, with no repeat signs or ending brackets. The unfolded score is numbered consecutively 1–39, with the second pass starting at measure 27. Rehearsal letters C/D recur as C'/D' on the second pass. Reimporting the source resets the repeat expansion. Lyric placement and pair spacing come from common rendering rules; the working score has no per-lyric layout overrides.
 
-Music pagination is automatic: **`pages` applies only to blank scores and is ignored for music.** `systems` is the maximum number of staffs per page. `musicMeasuresPerSystem` defaults to `"auto"`, packing as many measures as fit at the current dot and lyric spacing; set a positive whole number to impose a maximum. `measuresPerSystem` controls blank scores only. Measures expand for lyrics, and dense music may fit fewer measures on a staff. The last page contains only the staffs needed for the music. With the supplied settings Tallis occupies two pages, despite the blank-page count of four.
+Whole-measure rests before the first sung note are drawn as one white dot and a beat count ("× 8"). Set `condenseRests` to `"all"` to condense every whole-measure rest that way (the default is `"opening"`). Set `multiMeasureRests: true` to draw each run of three or more such rests as one traditional multi-measure rest instead: a thick black bar with end strokes and the measure count above it (No Small Wonder, mm. 1–18 → "18"). The run shows only its first measure's number, meter, and directions; a rehearsal mark, repeat, or special barline starts a new run.
 
-The initial renderer supports the C3–G+4 tenor range, whole/half-beat dots, sung/rest capsules, word dividers and syllable gaps, lyrics and continuous underscore extensions for sustained syllables, starting measure numbers, rehearsal letters, breath marks (`breathAfter: true` on a sung event), fermatas (`fermata: true`, centered above the capsule), textual directions/dynamics, crescendo/diminuendo hairpins, traditional upper slur/tie arcs, and the source's repeats/endings. A four-dot beat example appears beneath the pitch index for this piece. The companion `.acn-layout.json` supplies all displayed titles; titles appear only on page 1. By default, a word/syllable occupying a two-dot group is centered beneath its own pair, including within a shared capsule, with first-dot centering otherwise. Saved data is validated before rendering. Unsupported subdivisions, multiple lyric verses, or out-of-range pitches fail explicitly. Every lyric starts one pitch space below its own lowest capsule. Sustained syllables and all syllables of a word share a baseline across measures and systems. Unrelated lower notes do not pull other words down. Two-dot note pairs use compact spacing automatically. Geometric and grouping heuristics still need transcriber review; see the prototype notes in `docs/ACN-SPEC.md`.
+Music pagination is automatic: **`pages` applies only to blank scores and is ignored for music.** `systems` is the maximum number of staffs per page. `musicMeasuresPerSystem` defaults to `"auto"`, packing as many measures as fit at the current dot and lyric spacing; set a positive whole number to impose a maximum. `musicMeasuresBelowFit` (default 0) places that many fewer measures on each staff than would fit, so justification widens the rest; a score that spills onto another page anyway can use it to loosen crowded staffs (No Small Wonder uses 1). `measuresPerSystem` controls blank scores only. Measures expand for lyrics, and dense music may fit fewer measures on a staff. The last page contains only the staffs needed for the music. With the supplied settings Tallis occupies two pages, despite the blank-page count of four.
+
+The initial renderer supports the C3–G+4 tenor range, whole/half-beat dots, sung/rest capsules, word dividers and syllable gaps, lyrics and continuous underscore extensions for sustained syllables, starting measure numbers (an opening `pickup: true` measure counts as 1 but shows no number), rehearsal letters, breath marks (`breathAfter: true` on a sung event, or `"parenthesized"` to draw the breath in parentheses as marked in a source), fermatas (`fermata: true` on a note or rest, centered above the capsule), textual directions/dynamics, crescendo/diminuendo hairpins, traditional upper slur/tie arcs, and the source's repeats/endings. A four-dot beat example appears beneath the pitch index for this piece. The companion `.acn-layout.json` supplies all displayed titles; titles appear only on page 1. By default, a word/syllable occupying a two-dot group within its measure is centered beneath its own pair, including within a shared capsule. A syllable whose dot is a capsule by itself is centered under that dot. Any other syllable starts at its first dot's left edge. Saved data is validated before rendering. Unsupported subdivisions, multiple lyric verses, or out-of-range pitches fail explicitly. Every lyric starts one pitch space below its own lowest capsule. Sustained syllables and all syllables of a word share a baseline across measures and systems. Unrelated lower notes do not pull other words down. Two-dot note pairs use compact spacing automatically. Geometric and grouping heuristics still need transcriber review; see the prototype notes in `docs/ACN-SPEC.md`.
+
+## Cues from other parts
+
+A score may show portions of another part, such as a soloist, to help with entrances: `part.cues` in the `.acn.json` holds that part's notes for chosen measures in traditional terms (spelled pitches, note values, lyrics, ties and slurs). Each cued measure is drawn as a very small treble- or bass-clef stave above the ACN staff (`clef`), aligned with the ACN beats, while the singer's own rests stay as capsules below. Cued measures are not condensed into rest counts or multi-measure rests. Marks above the staff move up over the cue. Cues do not sound in the MIDI/MP3 output. They cannot yet be combined with divisi voices. A cue event may add `chord` pitches that sound with its `pitch` (one stem, one lyric), so parts in the same rhythm can share a stave. The first cue stave shows its clef, and later ones only when the clef changes. First use: O Holy Night (Clydesdale), soloist before the tenor entrances; Go Where I Send Thee (Thomas) cues Bass, Alto, Soprano, and a Soprano & Alto chord stave. See ACN-SPEC, "Cue staves".
+
+Set `cueLeadInRests` (a whole number, default 0) to keep that many whole-measure rests just before a cue in full, with every rest dot, instead of condensing them or merging them into a multi-measure rest. Go Where I Send Thee uses 1: a 15-bar multi-measure rest, then a full rest bar before the Bass cue.
+
+Set `openingCuesAlone: true` in the score layout to print opening rest measures that have a cue as the other part alone, with no ACN staff. The pitch index and ACN staff then start at the next measure (As the Dark Awaits the Dawn, mm. 1–10).
+
+## Listen to the notes
+
+```sh
+npm start -- -r score.acn.json --midi    # also writes score.mid
+npm start -- -r score.acn.json --audio   # also writes score.mid and score.mp3
+```
+
+`--midi` (`-m`) writes a Standard MIDI File beside the PDF; `--audio` (`-a`) also synthesizes an MP3 from it. Audio needs FluidSynth, a General MIDI soundfont (found in the usual system locations, or set `ACN_SOUNDFONT`), and ffmpeg. None of these are bundled. The MIDI export (`src/midi.ts`) is a pure transformation of the saved score; `src/audio.ts` runs the external tools.
+
+The notes sound on General MIDI "Choir Aahs": pitch and rhythm only, no words. These are playback choices, not notation rules:
+
+- Playback starts at the first measure with a sung note, so a long tacet opening is skipped. That measure's rests remain as a lead-in.
+- Tempo is the first metronome mark (default quarter = 100), held constant. Tempo words such as *rit.* and *a tempo* are not interpreted.
+- Tied notes sound as one note. Each divisi voice has its own MIDI channel.
+- A fermata holds its note or rest 1.75 times as long and delays what follows. A breath shortens the note before it slightly.
+- Dynamics set loudness (*p* = 56 … *f* = 98 MIDI velocity). Hairpins ramp toward the dynamic at their end, or by one level when none follows.
+
+## Front cover
+
+When a score's `.acn-layout.json` has a `cover` with a nonempty `title`, the PDF `{name}.pdf` begins with a front cover, so page 1 of the music falls on a left-hand page. The cover is also written on its own as `{name}-cover.pdf` (plus `{name}-cover.svg` with `--svg`), for example for printing on card stock. It renders in a fraction of a second, so it is regenerated on every run rather than cached. The design follows the PowerPoint covers in `docs/examples/covers/`: a small-caps title, the engraved flourish (`assets/cover/flourish.png`, taken from those covers with "AN"/"Oratorio" removed) carrying an article and a blackletter genre word, one to three credits, and script paragraphs. Everything is drawn in one color.
+
+```json
+"cover": {
+  "color": "#92278F",
+  "title": "Magnificat",
+  "subtitle": "",
+  "article": "An",
+  "genre": "Anthem",
+  "credits": [{ "role": "Composed by", "name": "M^r. Howells" }],
+  "imprint": "*Dallas.* Edited and Printed by *M^r P. Russell*\nin …",
+  "edition": "An *Abridged Edition* showing the *Tenor Part*",
+  "otherParts": "with diverse and sundry portions of other parts meet to deduce reckoning",
+  "dedication": "For the Tenors of the Chancel Choir of *…*\nThis year of our Lord *{year}* {date}",
+  "date": "today"
+}
+```
+
+- **Markup:** `*…*` switches the script paragraphs (and names) to the roman face; `^letters` are superscript (`M^r.` puts the period under the raised r). `\n` breaks lines.
+- **Dates:** `{year}` becomes the year in Roman numerals and `{date}` its liturgical expression after the seasons of the 1928 Book of Common Prayer: Advent, Christmastide, Epiphanytide, Pre-Lent, Lent, Passiontide, Eastertide, Ascensiontide, Whitsuntide, and Trinitytide. Sundays use the book's names. Examples: "on the Saturday" / "in the Last Week of Trinitytide" (with the line break), "on the Twenty-Fourth Sunday after Trinity", "on Septuagesima Sunday", or "on the first day of Lent". `date` is `"today"` (the day of rendering) or a fixed `YYYY-MM-DD`. Full rules, sources, and every phrase form: `docs/LITURGICAL-DATES.md`.
+- **Other parts:** `otherParts` is added as a second line of the edition paragraph when the score includes portions of other parts (`part.cues`, below).
+- **Defaults:** `default-layout.json` holds the generic defaults (`article`, `genre`, `edition`, `otherParts`). The score's `cover` overlays them field by field. Keep personal text, such as the imprint and dedication, in the score layout, not in this repository.
+- **Layout:** long titles wrap to two balanced lines and then shrink. Long lower text raises the upper part of the cover. Overlong lines scale down to fit.
+- **Fonts:** Baskerville Old Face, Palace Script MT, and Old English Text MT are resolved from installed fonts through Fontconfig, then embedded in the PDF. They are not bundled. The SVG relies on installed fonts.
+
+## Clef chart and copyright notice
+
+Rendered music ends with the panel from the reference PDF's last page: an ACN stave (C2–G+5) compared with treble, bass, and tenor (treble-8) clefs, then the copyright and Creative Commons notice with the ACN logotype and CC BY-NC-SA badge. The copyright year is always the current year. The stave uses the score's `lineColorMode` and `noteColorMode`. The clefs are vector outlines from Noto Music (`src/clef-glyphs.ts`, SIL Open Font License); the ACN logotype and acorn are the high-resolution originals in `assets/cover/`, and the CC badge (`assets/footer/`) was extracted from the reference PDF.
+
+Placement: when the score has a front cover, the panel fills the **back cover**, an unnumbered final page (preceded by a blank page if the music ends on an odd page, so the back cover follows an even page). Without a cover: at the foot of the last music page when it fits there (the stave may shrink to 70%); otherwise, if the music ends on an odd page, on a new even page, which would otherwise be blank. If the last page is even and full, the panel is omitted.
 
 ## Shared defaults and score overrides
 
@@ -93,7 +153,7 @@ Presentation overrides are **score-wide only** and belong exclusively in `{name}
 
 `default-layout.json` contains shared presentation defaults and replaces the old `layout.json`. The command reads it from the current working directory. Missing settings in that file use built-in defaults.
 
-For `output/if-ye-love-me-tenor.acn.json`, a required neighboring `output/if-ye-love-me-tenor.acn-layout.json` is loaded automatically. It contains all four title fields (empty strings hide them), plus any other settings that differ from the defaults, for example:
+For `output/if-ye-love-me-tenor.acn.json`, a required neighboring `output/if-ye-love-me-tenor.acn-layout.json` is loaded automatically. It contains all four title fields (empty strings hide them; `leftTitle` and `rightTitle` may use a second line, e.g. `"Words and music by\nJohn Rutter"`), plus any other settings that differ from the defaults, for example:
 
 ```json
 {
@@ -132,9 +192,11 @@ The supplied layout generates four US Letter pages with five blank C3–G+4 staf
 
 `pages` sets the positive whole-number **blank-score** page count (built-in default: 1; the supplied file uses 4). `pitchIndexPages` accepts `"every"`, `"even"`, or `"odd"` (default), using page numbers starting at 1. Titles appear only on page 1. `firstPageTop` sets the first staff’s position on that page when titles are populated (default 88); `top` sets it on later pages and untitled pages (default 64).
 
-Every SVG filename includes its page number: `blank-tenor-page-1.svg`, `blank-tenor-page-2.svg`, etc. `--output output/custom.svg` selects the base name, producing `custom-page-1.svg`, subsequent numbered SVGs, and `custom.pdf`. Existing generated pages are overwritten; reducing the page count does not remove older extra-page files.
+`--output output/custom.svg` selects the base name, producing `custom.pdf`. With `--svg`, numbered page SVGs are also kept (`custom-page-1.svg`, `custom-page-2.svg`, …); existing ones are overwritten, and reducing the page count does not remove older extra-page files. Without `--svg`, all page SVGs for that base name are deleted.
 
 Presentation settings use SVG units (96 units = one inch). Unknown keys, invalid types, and page layouts that do not fit are rejected before output is written. Shared defaults and partial overrides are described above.
+
+`scale` (default 1, at most 2) shrinks or enlarges the music pages uniformly. Below 1, music is laid out on a page enlarged by 1 / `scale` and printed at the real page size, so dots, text, spacing and margins all shrink together and more fits on each page (E'en So, Lord Jesus, Quickly Come uses 0.85 to fit on two pages). The front cover is not scaled.
 
 `lineColorMode` selects `"standard"` (default, current colors), `"monochrome"` (red and blue staff lines become black; gray lines stay gray), or `"pitch-based"` (replacement colors for the black, red, and blue staff lines). The pitch-based palette is C `#B22222`, E `#008000`, and G+ `#0000FF`, repeated in every octave; gray lines retain their current color. The setting applies to both blank and musical scores, including lines through the pitch index. Set it in `default-layout.json` or in a score's companion layout.
 
@@ -179,6 +241,7 @@ Complex notation outside the reference use case should be deferred until the cor
 │   ├── ACN-SPEC.md            # evolving notation specification
 │   ├── ARCHITECTURE.md        # proposed software architecture
 │   ├── DECISIONS.md           # decisions already made
+│   ├── LITURGICAL-DATES.md    # cover dates in the 1928 Prayer Book seasons
 │   └── PROJECT-HANDOFF.md     # project history and current handoff state
 ├── reference/
 │   ├── But Thanks Be to God.pdf
@@ -193,8 +256,8 @@ ACN should reduce the decoding burden for a singer. The software should therefor
 
 ## Assisted PDF transcription (draft)
 
-The first PDF trial is saved under `scores/Rachmaninov - Bogoroditsye Devo/`. Its `output/bogoroditsye-devo-tenors.acn.json` contains English lyrics and both Tenor lines, with source-reading and review records under `transcription/`. It was transcribed visually by the agent; there is no automatic PDF import command.
+The first PDF trial is saved in the external score library (git-ignored `acn-scores/Rachmaninoff - Bogoroditse Devo/`). Its `output/bogoroditse-devo-tenor.acn.json` is transcribed from the original rehearsal-score scan, with phonetic lyrics, both Tenor lines on one grid, and a front cover. The source reading and review records are `pdf-reading.json` and `review.json` in the piece folder. The earlier downloaded-edition drafts are under `Archive/`. It was transcribed visually by the agent; there is no automatic PDF import command.
 
-The saved model now permits `part.additionalVoices`, preserving independent rhythms with common measure timelines. The user's requested display is simultaneous capsules on one pitch grid. Shared-grid rendering aligns independent rhythms, merges coincident unison shapes, and prints matching lyrics once; meter changes are supported with dotted examples below their first measures. The draft preserves 4/4–6/4–4/4, the incomplete opening measure, dynamic text, phrasing, a breath and the final fermata. Fourteen hairpins per voice are saved with visually inferred musical endpoints recorded for review. Tenuto still needs transcription support.
+The saved model now permits `part.additionalVoices`, preserving independent rhythms with common measure timelines. The user's requested display is simultaneous capsules on one pitch grid. Shared-grid rendering aligns independent rhythms, merges coincident unison shapes, and prints matching lyrics once; meter changes are supported with a beat-count capsule ("6 × ●") below their first measures. The draft preserves 4/4–6/4–4/4, the incomplete opening measure, dynamic text, phrasing, a breath and the final fermata. Fourteen hairpins per voice are saved with visually inferred musical endpoints recorded for review. Tenuto still needs transcription support.
 
 Hairpins are stored in `part.hairpins` (and independently in each additional voice) as `{ kind: "crescendo" | "diminuendo", from: { measure, onset }, to: { measure, onset } }`. Onsets are exact whole-note fractions. The renderer draws black wedges above the highest pitch in the span, with a translucent white background and continuous opening across system/page breaks. Native MuseScore hairpin import remains future work.

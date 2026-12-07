@@ -25,7 +25,7 @@ test('CLI reads custom layout, preserves output on bad JSON, and overwrites both
     const output = join(dir, 'blank.svg');
     const svg = join(dir, 'blank-page-1.svg');
     const pdf = join(dir, 'blank.pdf');
-    const run = (short = false) => spawnSync(process.execPath, ['dist/cli.js', ...(short ? ['-b', '-l', config, '-o', output] : ['--blank', '--layout', config, '--output', output])], { encoding: 'utf8' });
+    const run = (short = false) => spawnSync(process.execPath, ['dist/cli.js', ...(short ? ['-b', '-g', '-l', config, '-o', output] : ['--blank', '--svg', '--layout', config, '--output', output])], { encoding: 'utf8' });
     await writeFile(config, JSON.stringify({ systems: 2, measuresPerSystem: 3, serifFont: 'Georgia, serif', measureNumberGap: 8 }));
     assert.equal(run().status, 0);
     assert.ok(!(await readdir(dir)).includes('blank.svg'));
@@ -71,7 +71,7 @@ test('multiple-page CLI writes the configured pages with odd-page indexes', asyn
   try {
     const config = join(dir, 'layout.json');
     await writeFile(config, JSON.stringify({ pages: 4, pitchIndexPages: 'odd' }));
-    const result = spawnSync(process.execPath, ['dist/cli.js', '-b', '-l', config, '-o', join(dir, 'score.svg')], { encoding: 'utf8' });
+    const result = spawnSync(process.execPath, ['dist/cli.js', '-b', '-g', '-l', config, '-o', join(dir, 'score.svg')], { encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     const pdf = await readFile(join(dir, 'score.pdf'), 'latin1');
     assert.ok(pdf.startsWith('%PDF-'));
@@ -89,3 +89,36 @@ test('multiple-page CLI writes the configured pages with odd-page indexes', asyn
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('without --svg, rendering keeps only the PDF and removes that output base\'s stale page SVGs', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'acn-nosvg-'));
+  try {
+    const config = join(dir, 'layout.json');
+    await writeFile(config, JSON.stringify({ pages: 2 }));
+    for (const name of ['score-page-1.svg', 'score-page-7.svg', 'score-cover.svg', 'score-page-x.svg', 'other-page-1.svg', 'score.svg.bak']) await writeFile(join(dir, name), 'stale');
+    const result = spawnSync(process.execPath, ['dist/cli.js', '-b', '-l', config, '-o', join(dir, 'score.svg')], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal((await readFile(join(dir, 'score.pdf'))).subarray(0, 5).toString(), '%PDF-');
+    assert.deepEqual((await readdir(dir)).sort(), ['layout.json', 'other-page-1.svg', 'score-page-x.svg', 'score.pdf', 'score.svg.bak'], 'only this base\'s page/cover SVGs are removed');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('scale lays music out on an enlarged page that prints at the real size', async () => {
+  const { parseLayout, musicPageLayout } = await import('../dist/settings.js');
+  const { renderSvg } = await import('../dist/svg.js');
+  const { layoutBlankPage } = await import('../dist/layout.js');
+  const p = parseLayout({ scale: 0.8, systems: 6, systemStep: 190 });
+  const page = musicPageLayout(p);
+  assert.equal(page.width, 1020);
+  assert.equal(page.height, 1320);
+  const unscaled = parseLayout({});
+  assert.equal(musicPageLayout(unscaled), unscaled, 'scale 1 leaves the page unchanged');
+  const svg = renderSvg(layoutBlankPage(page, 1), '', p);
+  assert.match(svg, /width="8.5in" height="11in" viewBox="0 0 1020 1320"/);
+  assert.throws(() => parseLayout({ systems: 6, systemStep: 190 }), /do not fit vertically/, 'unscaled, six staves do not fit');
+  assert.throws(() => parseLayout({ scale: 0 }), /positive/);
+  assert.throws(() => parseLayout({ scale: 3 }), /at most 2/);
+});
+

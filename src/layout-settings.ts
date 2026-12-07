@@ -40,14 +40,23 @@ export async function ensureScoreLayout(scorePath: string, titles: ScoreTitles):
   return path;
 }
 
+/** Later layers override earlier ones; cover settings merge field by field. */
+function overlay(settings: Record<string, unknown>, layer: Record<string, unknown>): void {
+  const cover = settings.cover, next = layer.cover;
+  Object.assign(settings, layer);
+  if (cover && typeof cover === 'object' && next && typeof next === 'object' && !Array.isArray(cover) && !Array.isArray(next)) {
+    settings.cover = { ...cover, ...next };
+  }
+}
+
 /** Shared defaults, required score companion, then optional explicit overrides. */
 export async function loadLayout(overridePath?: string, scorePath?: string): Promise<LayoutSettings> {
   const defaultsPath = resolve('default-layout.json');
   const settings = { ...await readSettings(defaultsPath) };
   const companion = scorePath ? resolve(scoreLayoutPath(scorePath)) : undefined;
-  if (companion) Object.assign(settings, await readScoreSettings(companion));
+  if (companion) overlay(settings, await readScoreSettings(companion));
   const selected = overridePath ? resolve(overridePath) : undefined;
-  if (selected && selected !== companion) Object.assign(settings, await readSettings(selected));
+  if (selected && selected !== companion) overlay(settings, await readSettings(selected));
   try { return parseLayout(settings); }
   catch (error) { throw new Error(`Cannot load layout ${selected ?? companion ?? defaultsPath}: ${error instanceof Error ? error.message : String(error)}`); }
 }

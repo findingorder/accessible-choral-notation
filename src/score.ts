@@ -23,9 +23,12 @@ export interface Lyric {
 export interface ScoreEvent {
   id: string;
   kind: 'note' | 'rest';
-  /** A breath after this sung event, without changing its musical duration. */
-  breathAfter?: boolean;
-  /** A hold, displayed above the capsule containing this sung event. */
+  /**
+   * A breath after this sung event, without changing its musical duration.
+   * "parenthesized" draws the breath mark in parentheses, as marked in the source.
+   */
+  breathAfter?: boolean | 'parenthesized';
+  /** A hold on this note or rest, displayed above its capsule. */
   fermata?: boolean;
   onset: Rational;
   duration: Rational;
@@ -50,6 +53,11 @@ export interface ScoreMeasure {
   sourceNumber?: number;
   /** Earlier ACN measure copied when unfolding a repeat; does not change numbering. */
   repeatOf?: number;
+  /**
+   * An incomplete opening measure (anacrusis). It counts toward measure
+   * numbering, so the next measure is 2, but its own number is not displayed.
+   */
+  pickup?: boolean;
   duration: Rational;
   meter: { numerator: number; denominator: number };
   keySignature: number;
@@ -59,6 +67,29 @@ export interface ScoreMeasure {
   repeatCount?: number;
   endBarline: string;
 }
+/** A spelled pitch for traditional cue notation (sounding pitch). */
+export interface CuePitch { step: 'C' | 'D' | 'E' | 'F' | 'G' | 'A' | 'B'; alter: -1 | 0 | 1; octave: number }
+export interface CueEvent {
+  id: string;
+  kind: 'note' | 'rest';
+  onset: Rational;
+  duration: Rational;
+  pitch?: CuePitch;
+  /** Further pitches sounding with `pitch` as one chord (one stem, one lyric). */
+  chord?: CuePitch[];
+  lyrics: Lyric[];
+}
+/** One measure of another part, aligned with the ACN measure of the same number. */
+export interface CueMeasure { measure: number; keySignature: number; events: CueEvent[] }
+/**
+ * Portions of another part (for example a soloist) shown in traditional
+ * notation on a small stave above the ACN staff, to help with entrances.
+ * Only the listed measures are shown; they are not sung by this part.
+ */
+export type CueClef = 'treble' | 'bass';
+export interface Cue { name: string; clef: CueClef; measures: CueMeasure[]; spans: ScoreSpan[] }
+const steps = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 } as const;
+export const cueMidi = (p: CuePitch): number => 12 * (p.octave + 1) + steps[p.step] + p.alter;
 export interface AcnScore {
   formatVersion: '0.1';
   metadata: { copyright: string };
@@ -67,6 +98,8 @@ export interface AcnScore {
     hairpins?: Hairpin[];
     /** Independent additional lines of the same part, sharing measure timelines. */
     additionalVoices?: { voice: number; name: string; measures: ScoreMeasure[]; spans: ScoreSpan[]; hairpins?: Hairpin[] }[];
+    /** Other parts shown as small traditional-notation cues above the staff. */
+    cues?: Cue[];
   };
   repeatEndings: { numbers: number[]; text: string; from: ScorePosition; to: ScorePosition }[];
   transcription: { beatUnit: Rational | null; staffRange: { low: number; high: number } | null };

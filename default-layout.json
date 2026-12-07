@@ -8,6 +8,7 @@
   "pages": 4,
   "width": 816,
   "height": 1056,
+  "scale": 1,
   "margin": 48,
   "top": 64,
   "systems": 5,
@@ -30,6 +31,7 @@
   "lyricGap": 14,
   "lyricBackgroundOpacity": 0.85,
   "lyricContinuationMinLength": 28,
+  "condenseRests": "opening",
   "dotRadius": 3.8,
   "capsuleHeight": 14,
   "beatSpacing": 18,
@@ -37,5 +39,11 @@
   "measureStartPadding": 12,
   "musicMeasuresPerSystem": "auto",
   "measureEndPadding": 12,
-  "wordDividerPadding": 4
+  "wordDividerPadding": 4,
+  "cover": {
+    "article": "An",
+    "genre": "Anthem",
+    "edition": "An *Abridged Edition* showing the *Tenor Part*",
+    "otherParts": "with diverse and sundry portions of other parts meet to deduce reckoning"
+  }
 }

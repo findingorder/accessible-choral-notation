@@ -13,7 +13,7 @@ import { loadLayout } from '../dist/layout-settings.js';
 import { createTextMeasurer } from '../dist/text-metrics.js';
 import { renderSvg } from '../dist/svg.js';
 
-const score = importMuseScore(await readMuseScore('scores/Tallis - If Ye Love Me/input/If Ye Love Me - Tallis - Original.mscz'), 'Tenor');
+const score = importMuseScore(await readMuseScore('tests/fixtures/If Ye Love Me - Tallis - Original.mscz'), 'Tenor');
 score.transcription.beatUnit = rational(1, 4);
 const measureText = createTextMeasurer();
 const settings = parseLayout({});
@@ -78,10 +78,12 @@ test('Tallis renders all 27 measures, exact durations and pitches, with automati
     const a = lyrics.find(s => s.eventId === left), b = lyrics.find(s => s.eventId === right);
     return b.x - a.x - measureText(a.text, settings.lyricSize, settings.sansSerifFont, settings.lyricFontWeight);
   };
-  // A pair-centered word spans more musical time to the next anchor than a
-  // one-dot word; duration-based stretch may differ by at most one dot width.
-  assert.ok(Math.abs(wordGap('s3-v1-m3-e2', 's3-v1-m3-e3') - wordGap('s3-v1-m2-e1', 's3-v1-m2-e2')) < 2 * settings.dotRadius,
-    'keep/my and love/me word gaps stay within one dot width of each other');
+  // One-dot syllables inside a shared capsule start at their dot's left
+  // edge; neighboring words still keep the word clearance between texts.
+  for (const [a, b] of [['s3-v1-m3-e2', 's3-v1-m3-e3'], ['s3-v1-m2-e1', 's3-v1-m2-e2']])
+    assert.ok(wordGap(a, b) >= 12 - 1e-6, `word clearance between ${a} and ${b} (${wordGap(a, b)})`);
+  const keep = lyrics.find(s => s.eventId === 's3-v1-m3-e2'), keepDot = all.find(s => isDot(s) && s.eventId === 's3-v1-m3-e2');
+  assert.ok(Math.abs(keep.x - (keepDot.x - settings.dotRadius)) < 1e-8, '"keep" shares a capsule, so it starts at its dot\'s left edge');
   const compact = all;
   const ments = compact.find(s => s.role === 'lyric' && s.eventId === 's3-v1-m4-e2');
   const outgoing = compact.find(s => s.role === 'lyric-continuation' && s.eventId === ments.eventId && Math.abs(s.y1 - (ments.y + settings.lyricSize * 0.45)) < 1e-8);
@@ -120,7 +122,13 @@ test('two-dot syllable groups center within entire or shared capsules', () => {
   assert.ok(Math.abs(center(rendered.find(s => s.role === 'lyric' && s.text === 'one')) - (dots[0].x + dots[1].x) / 2) < 1e-8, 'pair may span source events');
   s.part.measures[0].events[1].lyrics = [{ verse: 1, text: 'next', syllabic: 'single' }];
   const separate = shapes(draw(s));
-  assert.ok(Math.abs(center(separate.find(s => s.role === 'lyric' && s.text === 'one')) - separate.find(isDot).x) < 1e-8, 'separate words keep separate anchors');
+  assert.ok(Math.abs(separate.find(s => s.role === 'lyric' && s.text === 'one').x - (separate.find(isDot).x - settings.dotRadius)) < 1e-8,
+    'separate one-dot words in one capsule start at their own dots\' left edges');
+  const alone = shapes(draw(small([[[1, 60, 'one'], [1, 62, 'two'], [2, 64, 'three']]])));
+  assert.ok(Math.abs(center(alone.find(s => s.role === 'lyric' && s.text === 'one')) - alone.find(isDot).x) < 1e-8, 'a dot alone in its capsule centers its syllable');
+  const held = shapes(draw(small([[[3, 60, 'held'], [1, 62, 'x']]])));
+  assert.ok(Math.abs(held.find(s => s.role === 'lyric' && s.text === 'held').x - (held.find(isDot).x - settings.dotRadius)) < 1e-8,
+    'a syllable held over three dots starts at its first dot\'s left edge (Bogoroditse Devo mm. 27-28)');
 
 });
 
@@ -166,10 +174,41 @@ test('written-out measures retain source numbers while keeping unique internal o
   const s = small([[[4, 60, 'one']], [[4, 62, 'two']], [[4, 60, 'one']]]);
   s.part.measures.forEach((m, i) => { m.sourceNumber = [14, 15, 14][i]; });
   const pages = draw(s, { ...settings, musicMeasuresPerSystem: 1 });
-  assert.deepEqual(shapes(pages).filter(s => s.role === 'measure-number').map(s => s.text), ['14', '15', '14']);
+  assert.deepEqual(shapes(pages).filter(s => s.role === 'measure-number').map(s => s.text), ['14', '15', "14'"]);
   assert.ok(!shapes(pages).some(s => ['repeat-dot', 'repeat-ending', 'ending-label'].includes(s.role)));
   s.part.measures[2].sourceNumber = 0;
   assert.throws(() => draw(s), /source number/);
+});
+
+test('same-pitch half beats within a word need only hyphen clearance beyond a word pair (Star Carol m6 Beth-le, m8 low-ly)', () => {
+  const s = small([[[0.5, 55, 'Beth', 'begin'], [0.5, 55, 'le', 'middle'], [0.5, 60, 'boy'], [0.5, 60, 'is'], [2, 52, 'hem,', 'end']]]);
+  const dots = shapes(draw(s)).filter(isDot), x = id => Number(dots.find(d => d.eventId === id).d.split(' ')[1]);
+  // These one-dot syllables share capsules, so each text starts at its dot's left edge.
+  const width = text => measureText(text, settings.lyricSize, settings.sansSerifFont, settings.lyricFontWeight);
+  const hyphen = measureText('-', settings.lyricSize, settings.sansSerifFont, settings.lyricFontWeight);
+  const word = x('m1e4') - x('m1e3') - width('boy');
+  const syllable = x('m1e2') - x('m1e1') - width('Beth');
+  // A word pair has 12 units of divider clearance; a syllable pair has the hyphen plus 5 on each side.
+  assert.ok(Math.abs(syllable - word - (hyphen - 2)) < 1e-6, `${syllable} vs ${word}`);
+  const text = shapes(draw(s)).filter(t => ['lyric', 'lyric-hyphen'].includes(t.role) && ['m1e1', 'm1e2'].includes(t.eventId)).sort((a, b) => a.x - b.x);
+  const w = t => measureText(t.text, settings.lyricSize, settings.sansSerifFont, settings.lyricFontWeight);
+  assert.ok(Math.abs((text[1].x - text[0].x - w(text[0])) - (text[2].x - text[1].x - w(text[1]))) < 1e-6, 'hyphen centered between syllables');
+});
+
+test('rehearsal letters share one row with following text directions on a common baseline (Star Carol A)', () => {
+  const s = small([[[4, 60]], [[4, 60]]]);
+  s.part.measures[1].directions = [
+    { kind: 'expression', text: 'Refrain – all voices', onset: rational(0) },
+    { kind: 'rehearsal', text: 'A', onset: rational(0) },
+  ];
+  const all = shapes(draw(s, { ...settings, musicMeasuresPerSystem: 2 }));
+  const letter = all.find(x => x.role === 'rehearsal'), text = all.find(x => x.role === 'expression');
+  const box = all.find(x => x.role === 'rehearsal-box');
+  assert.ok(box && box.radius > 0 && box.stroke && box.width >= box.height, 'letter is framed in a rounded square');
+  assert.ok(Math.abs(box.x + box.width / 2 - letter.x) < 1e-9 && Math.abs(box.y + box.height / 2 - letter.y) < 1e-9, 'letter centered in its frame');
+  assert.ok(box.y + box.height < Math.min(...all.filter(x => x.role === 'barline').map(x => x.y1)), 'frame clears the staff');
+  assert.ok(text.x >= box.x + box.width + 12 - 1e-9, 'text follows the frame horizontally');
+  assert.ok(Math.abs((text.y + text.size * 0.35) - (letter.y + letter.size * 0.35)) < 1e-9, 'shared baseline');
 });
 
 test('rehearsal letters copied by unfolded repeats get a prime across pages without changing source text', () => {
@@ -246,28 +285,55 @@ test('capsules and melismatic lyrics continue through system and page breaks at 
   assert.ok(!pages[1].shapes.some(s => s.role === 'lyric'));
 });
 
-test('all syllables of a word share a baseline across measures and pages', () => {
+test('a word shares one baseline within a staff unless a syllable is more than a minor third higher; staffs are independent', () => {
   const all = shapes(draw());
   const forDot = all.find(s => isDot(s) && s.eventId === 's3-v1-m15-e4');
   const evDot = all.find(s => isDot(s) && s.eventId === 's3-v1-m16-e1');
   const boundary = all.find(s => s.role === 'barline' && s.x1 > forDot.x && s.x1 < evDot.x && s.y1 < forDot.y && s.y2 > forDot.y);
   assert.ok(boundary, 'barline separates for and ev');
   assert.ok(Math.abs((boundary.x1 - forDot.x) - (evDot.x - boundary.x1)) < 1e-8, 'for and ev dots are equally far from the barline');
-  for (const ids of [
-    ['s3-v1-m15-e4', 's3-v1-m16-e1', 's3-v1-m16-e3'],
-    ['s3-v1-m18-e2', 's3-v1-m18-e3', 's3-v1-m19-e1'],
-  ]) {
-    const text = ids.map(id => all.find(s => s.role === 'lyric' && s.eventId === id));
-    assert.ok(text.every(s => s.y === text[0].y));
-    for (const hyphen of all.filter(s => s.role === 'lyric-hyphen' && ids.includes(s.eventId))) assert.equal(hyphen.y, text[0].y);
-  }
-  const s = small([[[2, 67, 'sing'], [2, 60, 'for', 'begin']], [[2, 48, 'ev', 'middle'], [2, 55, 'er', 'end']]]);
+  const lyric = id => all.find(s => s.role === 'lyric' && s.eventId === id);
+  // Tallis 15-16: for/ev (C4) share; er (G3) is a fourth lower, so for/ev keep their own height.
+  assert.equal(lyric('s3-v1-m15-e4').y, lyric('s3-v1-m16-e1').y, 'for and ev share a baseline');
+  assert.ok(lyric('s3-v1-m16-e3').y > lyric('s3-v1-m15-e4').y, 'er sits lower, under its own note');
+  // Tallis 18-19: A3 B3 C4 spans a minor third and keeps one baseline (on one staff).
+  const word = ['s3-v1-m18-e2', 's3-v1-m18-e3', 's3-v1-m19-e1'].map(lyric);
+  if (word.every(s => Math.abs(s.y - word[0].y) < settings.systemStep / 2)) assert.ok(word.every(s => s.y === word[0].y), JSON.stringify(word.map(s => [s.text, s.y])));
+  // A word broken across pages: each staff's syllables sit under their own notes.
+  const s = small([[[2, 67, 'sing'], [2, 60, 'for', 'begin']], [[2, 53, 'ev', 'middle'], [2, 55, 'er', 'end']]]);
   const p = { ...settings, systems: 1, musicMeasuresPerSystem: 1, centerTitle: 'Title' };
   const pages = draw(s, p);
   const first = pages[0].shapes.find(s => s.role === 'lyric' && s.text === 'for');
   const second = pages[1].shapes.filter(s => s.role === 'lyric');
-  assert.ok(second.every(s => s.y - p.top === first.y - p.firstPageTop), 'same word height relative to each staff');
+  assert.equal(second[0].y, second[1].y, 'ev and er share a baseline on their staff');
+  assert.ok(first.y - p.firstPageTop < second[0].y - p.top, '"for" keeps its own, higher position on its staff');
+  for (const hyphen of pages[0].shapes.filter(s => s.role === 'lyric-hyphen')) assert.equal(hyphen.y, first.y, 'a hyphen before a staff break stays on its syllable');
   assert.ok(pages[0].shapes.find(s => s.role === 'lyric' && s.text === 'sing').y < first.y, 'unrelated word keeps its closer baseline');
+});
+
+test('a syllable more than a minor third above the rest of its word, or a minor third by a leap, takes its own height, level with its neighbors (No Small Wonder m22, m36)', () => {
+  const s = small([[[1, 52, 'won', 'begin'], [1, 60, 'der', 'end'], [1, 60, 'they'], [1, 59, 'bore']]]);
+  const all = shapes(draw(s));
+  const y = text => all.find(x => x.role === 'lyric' && x.text === text).y;
+  assert.equal(y('der'), y('they'), '"der" aligns with "they"');
+  assert.ok(y('won') > y('der'), '"won" stays below its own low note');
+  const hyphen = all.find(x => x.role === 'lyric-hyphen');
+  assert.ok(Math.abs(hyphen.y - (y('won') + y('der')) / 2) < 1e-6, 'hyphen sits midway between the syllables');
+  const close = shapes(draw(small([[[1, 57, 'won', 'begin'], [1, 60, 'der', 'end'], [2, 60, 'they']]])));
+  const yc = text => close.find(x => x.role === 'lyric' && x.text === text).y;
+  assert.ok(yc('won') > yc('der'), 'a leap of a minor third splits the word');
+  // Star Carol m6: Beth-lee (G3) leap a minor third down to hem (E3); Beth-lee rise together.
+  const leap = shapes(draw(small([[[1, 55, 'Beth', 'begin'], [1, 55, 'lee', 'middle'], [2, 52, 'hem', 'end']]])));
+  const yl = text => leap.find(x => x.role === 'lyric' && x.text === text).y;
+  assert.equal(yl('Beth'), yl('lee'), 'Beth and lee share a baseline');
+  assert.ok(yl('lee') < yl('hem'), 'Beth-lee rise above hem, under their own notes');
+  // A stepwise minor third keeps one baseline (Tallis 18-19, A3 B3 C4).
+  const step = shapes(draw(small([[[1, 57, 'for', 'begin'], [1, 59, 'ev', 'middle'], [2, 60, 'er', 'end']]])));
+  const ys = text => step.find(x => x.role === 'lyric' && x.text === text).y;
+  assert.ok(ys('for') === ys('ev') && ys('ev') === ys('er'), 'a stepwise minor third keeps one word baseline');
+  const third = shapes(draw(small([[[1.5, 59, 'won', 'begin'], [0.5, 55, 'der', 'end'], [2, 57, 'the']]])));
+  const yt = text => third.find(x => x.role === 'lyric' && x.text === text).y;
+  assert.ok(yt('won') < yt('der'), 'a major third (B3 over G3) splits: "won" rises under its own note');
 });
 
 test('two-dot capsules across barlines tighten only as far as lyrics allow', () => {
@@ -278,7 +344,8 @@ test('two-dot capsules across barlines tighten only as far as lyrics allow', () 
     const a = all.find(s => isDot(s) && s.eventId === 'm1e2');
     const b = all.find(s => isDot(s) && s.eventId === 'm2e1');
     const width = text => measureText(text, p.lyricSize, p.sansSerifFont, p.lyricFontWeight);
-    const required = Math.max(2 * p.beatSpacing, (width(left) + width(right)) / 2 + width('-') + 16);
+    // Neither dot is alone in the capsule, so both texts start at their dots.
+    const required = Math.max(p.beatSpacing + 2 * p.wordDividerPadding, width(left) + width('-') + 10);
     assert.ok(Math.abs(b.x - a.x - required) < 1e-8, 'pair keeps only the rhythmic/lyric clearance it needs');
     const bar = all.find(s => s.role === 'barline' && s.x1 > a.x && s.x1 < b.x);
     assert.ok(Math.abs(bar.x1 - (a.x + b.x) / 2) < 1e-8, 'barline stays centered');
@@ -353,7 +420,9 @@ test('score identity, event IDs, and absolute measure numbers do not affect engr
   }
   const engraving = pages => pages.map(({ title, description, shapes, ...page }) => ({
     ...page,
-    shapes: shapes.map(({ eventId, ...shape }) => shape.role === 'measure-number' ? { ...shape, text: 'number' } : shape),
+    // Number text (and the width of any white backing behind it) may differ.
+    shapes: shapes.map(({ eventId, ...shape }) => shape.role === 'measure-number' ? { ...shape, text: 'number' }
+      : shape.role === 'measure-number-background' ? { ...shape, x: 'number', width: 'number' } : shape),
   }));
   assert.deepEqual(engraving(draw(renamed)), engraving(draw()));
 });
@@ -425,12 +494,13 @@ test('CLI renders saved music without its source, writes only SVG and vector PDF
     const s = structuredClone(score); s.source.file = '/does/not/exist.mscz';
     await writeFile(input, JSON.stringify(s));
     await writeFile(join(dir, 'piece.acn-layout.json'), JSON.stringify({ pages: 100, leftTitle: '', centerTitle: 'Override title', rightTitle: '', centerSubtitle: '' }));
-    const run = () => spawnSync(process.execPath, ['dist/cli.js', '-r', input], { encoding: 'utf8' });
+    const run = () => spawnSync(process.execPath, ['dist/cli.js', '-r', input, '--svg'], { encoding: 'utf8' });
     const rendered = run();
     assert.equal(rendered.status, 0, rendered.stderr);
     const pdf = await readFile(join(dir, 'piece.pdf'), 'latin1');
     assert.match(pdf, /\/Count 2\b/);
-    assert.doesNotMatch(pdf, /\/Subtype \/Image\b/);
+    // Music is vector; the only images are the notice's three logos (each with its transparency mask).
+    assert.ok((pdf.match(/\/Subtype \/Image\b/g) ?? []).length <= 6);
     const svg = await readFile(join(dir, 'piece-page-1.svg'), 'utf8');
     assert.match(svg, /Override title/);
     assert.doesNotMatch(svg, /If Ye Love Me|Thomas Tallis/);
@@ -530,6 +600,41 @@ test('breaths end capsules, reserve space, and stay with their preceding notes a
   assert.throws(() => draw(rest), /breathAfter/);
 });
 
+test('parenthesized breaths enclose the comma in parentheses and reserve room for them', () => {
+  const s = small([[[2, 60, 'sing'], [2, 60, 'again']], [[4, 62, 'next']]]);
+  const events = s.part.measures.flatMap(m => m.events);
+  events[0].breathAfter = 'parenthesized';
+  const p = { ...settings, musicMeasuresPerSystem: 1, systems: 1 };
+  const shapes = draw(s, p)[0].shapes;
+  const comma = shapes.find(shape => shape.role === 'breath-mark');
+  const parens = shapes.filter(shape => shape.role === 'breath-paren');
+  assert.equal(comma.text, ',');
+  assert.deepEqual(parens.map(shape => shape.text), ['(', ')']);
+  assert.ok(parens.every(shape => shape.eventId === events[0].id && shape.fill === '#000000' && shape.size < comma.size));
+  assert.ok(parens[0].x < comma.x && comma.x < parens[1].x);
+  const inset = Math.max(p.capsuleHeight / 2, p.dotRadius + p.capsuleEndPadding);
+  const next = shapes.find(shape => isDot(shape) && shape.eventId === events[1].id);
+  assert.ok(parens[1].x + measureText(')', parens[1].size, parens[1].fontFamily) < next.x - inset, 'closing parenthesis clears the next capsule');
+  assert.equal(shapes.filter(shape => shape.role === 'capsule').length, 2, 'a parenthesized breath also ends its capsule');
+});
+
+test('a pickup measure counts toward numbering but shows no measure number', () => {
+  const s = small([[[1, null]], [[4, 60, 'one']], [[4, 62, 'two']]]);
+  const [pickup] = s.part.measures;
+  pickup.duration = { numerator: 1, denominator: 4 };
+  pickup.events[0].duration = { numerator: 1, denominator: 4 };
+  pickup.pickup = true;
+  const numbers = (p) => draw(s, p).flatMap(page => page.shapes).filter(shape => shape.role === 'measure-number').map(shape => shape.text);
+  assert.deepEqual(numbers({ ...settings, musicMeasuresPerSystem: 1 }), ['2', '3'], 'the pickup system is unnumbered; the next measure is 2');
+  assert.deepEqual(numbers({ ...settings, musicMeasuresPerSystem: 2 }), ['3']);
+  s.part.measures[1].pickup = true;
+  assert.throws(() => draw(s), /pickup/);
+  s.part.measures[1].pickup = undefined;
+  pickup.duration = { numerator: 1, denominator: 1 };
+  pickup.events[0].duration = { numerator: 1, denominator: 1 };
+  assert.throws(() => draw(s), /pickup/, 'a pickup must be shorter than its meter');
+});
+
 test('fermatas center over the containing capsule and follow its marked system segment', () => {
   const s = small([[[2, 60, 'hold'], [2, 60]], [[4, 60, 'on']]]);
   const held = s.part.measures[0].events[1];
@@ -558,9 +663,27 @@ test('fermatas center over the containing capsule and follow its marked system s
   assert.equal(JSON.stringify(s), original, 'hold does not change duration or source');
   held.fermata = 'yes';
   assert.throws(() => draw(s), /fermata/);
-  const rest = small([[[1, 60], [3, null]]]);
-  rest.part.measures[0].events[1].fermata = true;
-  assert.throws(() => draw(rest), /fermata/);
+});
+
+test('a fermata over a rest centers on its rest capsule, and keeps a whole-measure rest uncondensed (O Holy Night m75)', () => {
+  const s = small([[[1, 60, 'la'], [3, null]], [[4, 62, 'on']]]);
+  const rest = s.part.measures[0].events[1];
+  rest.fermata = true;
+  const all = shapes(draw(s)), dots = all.filter(x => isDot(x) && x.eventId === rest.id);
+  const mark = all.find(x => x.role === 'fermata-dot');
+  assert.equal(mark.eventId, rest.id);
+  assert.ok(Math.abs(mark.x - (dots[0].x + dots.at(-1).x) / 2) < 1e-8);
+  assert.ok(mark.y < dots[0].y);
+  const internal = small([[[1, 60, 'la'], [2, null], [1, 60, 'la']]]);
+  const inner = internal.part.measures[0].events[1];
+  inner.fermata = true;
+  const within = shapes(draw(internal)), innerDots = within.filter(x => isDot(x) && x.eventId === inner.id);
+  assert.ok(Math.abs(within.find(x => x.role === 'fermata-dot').x - (innerDots[0].x + innerDots.at(-1).x) / 2) < 1e-8, 'an internal rest centers over its own dots');
+  const whole = small([[[4, 60, 'la']], [[4, null]], [[4, null]], [[4, null]], [[4, 60, 'la']]]);
+  whole.part.measures[2].events[0].fermata = true;
+  const kept = shapes(draw(whole, { ...settings, condenseRests: 'all', multiMeasureRests: true }));
+  assert.equal(kept.filter(x => x.role === 'fermata-dot').length, 1);
+  assert.equal(kept.filter(x => isDot(x) && x.eventId === whole.part.measures[2].events[0].id).length, 4);
 });
 
 test('independent voices validate their own rhythms, share bars, and cannot be silently dropped by rendering', () => {
@@ -604,8 +727,14 @@ test('meter examples use the signature, mark each change once, and clear low lyr
   const pages = draw(s, p), all = shapes(pages);
   assert.equal(pages[0].shapes.filter(s => s.role === 'example-dot').length, 4, 'pickup is not a two-beat signature');
   assert.deepEqual(all.filter(s => s.role === 'meter-change').map(s => s.measureNumber), [2, 4]);
-  assert.equal(all.filter(s => s.role === 'meter-change-dot' && s.measureNumber === 2).length, 6);
-  assert.equal(all.filter(s => s.role === 'meter-change-dot' && s.measureNumber === 4).length, 4);
+  // Each change shows its count, a times sign, and one dot, centered in a
+  // capsule as wide as the measure.
+  assert.deepEqual(all.filter(s => s.role === 'meter-change-dot').map(s => s.measureNumber), [2, 4]);
+  assert.deepEqual(all.filter(s => s.role === 'meter-change-count').map(s => s.text), ['6 ×', '4 ×']);
+  const text = all.find(s => s.role === 'meter-change-count'), mark = all.find(s => s.role === 'meter-change-dot');
+  const xs = all.find(s => s.role === 'meter-change').d.match(/^M (\S+) \S+ H (\S+)/).slice(1).map(Number);
+  assert.ok(Math.abs((text.x + mark.x + mark.rx) / 2 - (xs[0] + xs[1]) / 2) < 1e-6, 'centered');
+  assert.equal(mark.rx, p.dotRadius);
   const dot = all.find(s => s.role === 'meter-change-dot' && s.measureNumber === 2);
   const lyric = all.find(s => s.role === 'lyric' && s.eventId === 'm2e1');
   assert.ok(dot.y - p.capsuleHeight / 2 > lyric.y + p.lyricSize / 2 + 2, 'clears low lyric background');
@@ -657,8 +786,8 @@ test('hairpins validate musical spans and continue above the highest pitch acros
 });
 
 test('ties and slurs render as black upper arcs and continue across pages', () => {
-  const s = small([[[2, 60, 'sing'], [2, 60]], [[2, 64], [2, 62, 'on']]]);
-  s.part.spans = [{kind:'tie', from:'m1e1', to:'m1e2'}, {kind:'slur', from:'m1e1', to:'m2e2'}];
+  const s = small([[[1, 60, 'sing'], [1, 60, 'a'], [2, 60]], [[2, 64], [2, 62, 'on']]]);
+  s.part.spans = [{kind:'tie', from:'m1e2', to:'m1e3'}, {kind:'slur', from:'m1e1', to:'m2e2'}];
   const original = JSON.stringify(s);
   for (const noteColorMode of ['monochrome', 'pitch-based']) {
     const p = {...settings, noteColorMode, systems:1, musicMeasuresPerSystem:1};
@@ -691,7 +820,7 @@ test('eighth-note beat units preserve meter while rendering eight and twelve ful
   const all = shapes(draw(s));
   assert.equal(all.filter(shape => shape.role === 'sung-dot').length, 20);
   assert.equal(all.filter(shape => shape.role?.startsWith('sung-half')).length, 0);
-  assert.equal(all.filter(shape => shape.role === 'meter-change-dot').length, 6);
+  assert.deepEqual(all.filter(shape => shape.role === 'meter-change-count').map(shape => shape.text), ['6 ×'], 'the six-beat half of a twelve-beat measure');
   assert.equal(JSON.stringify(s), original);
 });
 
@@ -722,6 +851,19 @@ test('ties span every dot of both connected notes', () => {
   assert.equal(coordinates[6], dots.at(-1).x);
 });
 
+/** Least y of a cubic arc path's upper edge between x0 and x1. */
+function arcTopBetween(d, x0, x1) {
+  const [mx, my, ax, ay, bx, by, ex, ey] = d.match(/-?\d+(?:\.\d+)?/g).map(Number);
+  let top = Infinity;
+  for (let i = 0; i <= 400; i++) {
+    const t = i / 400, m = 1 - t;
+    const x = m ** 3 * mx + 3 * m * m * t * ax + 3 * m * t * t * bx + t ** 3 * ex;
+    const y = m ** 3 * my + 3 * m * m * t * ay + 3 * m * t * t * by + t ** 3 * ey;
+    if (x >= x0 && x <= x1) top = Math.min(top, y);
+  }
+  return top;
+}
+
 test('overlapping dynamics move above ties instead of displacing the ties', () => {
   const s = small([[[2, 60, 'held'], [2, 60]]]);
   s.part.spans = [{ kind: 'tie', from: 'm1e1', to: 'm1e2' }];
@@ -731,8 +873,7 @@ test('overlapping dynamics move above ties instead of displacing the ties', () =
   assert.equal(all.find(shape => shape.role === 'tie').d, originalArc.d);
   const box = all.find(shape => shape.role === 'dynamic-background');
   const label = all.find(shape => shape.role === 'dynamic');
-  const coordinates = originalArc.d.match(/-?\d+(?:\.\d+)?/g).map(Number);
-  assert.ok(box.y + box.height < Math.min(...coordinates.filter((_, i) => i % 2 === 1)));
+  assert.ok(box.y + box.height < arcTopBetween(originalArc.d, box.x, box.x + box.width), 'clears the tie where they meet');
   assert.equal(label.y, box.y + box.height / 2);
 });
 
@@ -744,11 +885,9 @@ test('hairpins and fermatas yield to arcs while keeping their geometry', () => {
   s.part.hairpins = [{kind: 'crescendo', from: {measure: 1, onset: rational(0)}, to: {measure: 1, onset: rational(1)}}];
   const all = shapes(draw(s));
   assert.equal(all.find(shape => shape.role === 'tie').d, arc);
-  const coordinates = arc.match(/-?\d+(?:\.\d+)?/g).map(Number);
-  const top = Math.min(...coordinates.filter((_, i) => i % 2 === 1));
   for (const role of ['fermata-background', 'hairpin-background']) {
     const box = all.find(shape => shape.role === role);
-    assert.ok(box.y + box.height < top);
+    assert.ok(box.y + box.height < arcTopBetween(arc, box.x, box.x + box.width), `${role} clears the tie where they meet`);
   }
   const box = all.find(shape => shape.role === 'fermata-background');
   const dot = all.find(shape => shape.role === 'fermata-dot');
@@ -810,11 +949,12 @@ test('twelve-beat measures retain numbering and subdivide at six dots', () => {
     assert.equal(dots.length, 12);
     assert.equal(divider.x1, (dots[5].x + dots[6].x) / 2);
     assert.equal(divider.color, '#999999');
+    assert.ok(divider.dash, 'the subdivision line is dotted');
   }
   const changes = all.filter(shape => shape.role === 'meter-change-dot');
-  assert.equal(changes.length, 6);
+  assert.equal(changes.length, 1);
   assert.ok(changes.every(dot => dot.x < dividers[0].x1));
-  assert.equal(all.find(shape => shape.role === 'meter-change-count').text, '6');
+  assert.equal(all.find(shape => shape.role === 'meter-change-count').text, '6 ×');
   assert.equal(JSON.stringify(s), original);
 });
 
@@ -870,4 +1010,333 @@ test('shared divisi hairpins merge as complete wedges after independent arc clea
   assert.equal((lines[0].y1 + lines[1].y1)/2, boxes[0].y + boxes[0].height/2);
   assert.equal((lines[0].y2 + lines[1].y2)/2, boxes[0].y + boxes[0].height/2);
   assert.equal(JSON.stringify(s), original);
+});
+
+test('opening whole-measure rests condense to one dot with a beat count; later rests stay full (Star Carol m1-4)', () => {
+  const s = small([[[4, null]], [[4, null]], [[2, 60, 'sing'], [2, 62, 'now']], [[4, null]], [[4, 60, 'end']]]);
+  s.transcription.beatUnit = rational(1, 8);
+  const all = shapes(draw(s, { ...settings, musicMeasuresPerSystem: 5 }));
+  assert.deepEqual(all.filter(x => x.role === 'rest-count').map(x => x.text), ['× 8', '× 8']);
+  assert.equal(all.filter(x => x.role === 'capsule-condensed-rest').length, 2);
+  for (const id of ['m1e1', 'm2e1']) assert.equal(all.filter(x => x.role === 'rest-dot' && x.eventId === id).length, 1);
+  assert.equal(all.filter(x => x.role === 'rest-dot' && x.eventId === 'm4e1').length, 8, 'a whole rest after singing begins keeps every beat');
+  // Skip the pitch-index edge; the remaining barlines bound measures 1-5.
+  const bars = [...new Set(all.filter(x => x.role === 'barline').map(x => x.x1))].sort((a, b) => a - b).slice(1);
+  const widths = bars.slice(1).map((x, i) => x - bars[i]);
+  assert.ok(widths[0] < widths[3] / 2, `condensed measure ${widths[0]} is much narrower than a full rest ${widths[3]}`);
+});
+
+test('second-system opening marks drop below the pitch-index time signature with white backing (Star Carol m6)', () => {
+  const s = small([[[4, 60, 'one']], [[4, 60, 'two']], [[4, 60, 'three']]]);
+  s.part.measures[1].directions = [{ kind: 'rehearsal', text: 'B', onset: rational(0) }, { kind: 'expression', text: 'lightly', onset: rational(0) }];
+  const p = { ...settings, musicMeasuresPerSystem: 1 };
+  const all = draw(s, p)[0].shapes;
+  const meter = all.find(x => x.role === 'beat-example');
+  const meterBottom = Math.max(...meter.d.match(/-?\d+(?:\.\d+)?/g).map(Number).filter((_, i) => i % 2 === 1)) + 2;
+  const numbers = all.filter(x => x.role === 'measure-number');
+  const second = numbers.find(x => x.text === '2');
+  for (const mark of [second, all.find(x => x.role === 'rehearsal-box'), all.find(x => x.role === 'expression')]) {
+    const top = mark.kind === 'rect' ? mark.y : mark.y - mark.size / 2;
+    assert.ok(top >= meterBottom, `${mark.role} clears the time signature`);
+  }
+  for (const role of ['measure-number-background', 'expression-background']) assert.ok(all.some(x => x.role === role), role);
+  const backed = all.filter(x => x.role === 'measure-number-background');
+  assert.equal(backed.length, 1, 'only the second system is lowered');
+  assert.ok(backed[0].y < second.y && backed[0].y + backed[0].height > second.y, 'backing sits behind the lowered number');
+});
+
+test('page numbers start on page 2: even pages upper right, odd pages upper left', () => {
+  const s = small([[[4, 60, 'one']], [[4, 60, 'two']], [[4, 60, 'three']], [[4, 60, 'four']]]);
+  const p = { ...settings, systems: 1, musicMeasuresPerSystem: 1, centerTitle: 'Title' };
+  const pages = draw(s, p);
+  assert.equal(pages.length, 4);
+  assert.ok(!pages[0].shapes.some(x => x.role === 'page-number'), 'page 1 is unnumbered');
+  for (const [i, page] of pages.slice(1).entries()) {
+    const n = i + 2, number = page.shapes.filter(x => x.role === 'page-number');
+    assert.equal(number.length, 1);
+    assert.equal(number[0].text, String(n));
+    if (n % 2 === 0) assert.ok(number[0].anchor === 'end' && number[0].x === p.width - p.margin, `page ${n} upper right`);
+    else assert.ok(number[0].anchor === 'start' && number[0].x === p.margin, `page ${n} upper left`);
+    assert.ok(number[0].y < p.top - p.measureNumberGap - p.measureNumberSize, 'above the first staff and its measure number');
+  }
+});
+
+test('unfolded repeats reuse original measure numbers with one prime per later instance (Tallis 14-25, Star Carol 5-23)', () => {
+  const s = small([[[4, 60, 'a']], [[4, 62, 'b']], [[4, 62, 'b']], [[4, 62, 'b']], [[4, 64, 'c']]]);
+  s.part.measures[2].repeatOf = 2;
+  s.part.measures[3].repeatOf = 3;
+  for (const m of s.part.measures) m.directions = [{ kind: 'rehearsal', text: 'K', onset: rational(0) }];
+  const all = shapes(draw(s, { ...settings, musicMeasuresPerSystem: 1 }));
+  assert.deepEqual(all.filter(x => x.role === 'measure-number').map(x => x.text), ['1', '2', "2'", "2''", '3'], 'later measures resume the original numbering');
+  assert.deepEqual(all.filter(x => x.role === 'rehearsal').map(x => x.text), ['K', 'K', "K'", "K''", 'K'], 'rehearsal letters take the same primes');
+});
+
+test('a system-opening dynamic does not displace the measure number, which paints above it (Star Carol m11)', () => {
+  const s = small([[[4, 67, 'a']], [[4, 67, 'b']]]);
+  s.part.measures[1].directions = [{ kind: 'dynamic', onset: rational(0), text: 'p' }];
+  const p = { ...settings, musicMeasuresPerSystem: 1 };
+  const page = draw(s, p)[0];
+  const numbers = page.shapes.filter(x => x.role === 'measure-number');
+  const second = numbers.find(x => x.text === '2');
+  assert.equal(second.x, p.margin + p.measureNumberInset, 'number keeps its usual position');
+  const plain = draw(small([[[4, 67, 'a']], [[4, 67, 'b']]]), p)[0].shapes.find(x => x.role === 'measure-number' && x.text === '2');
+  assert.equal(second.y, plain.y, 'number is not lifted either');
+  const dynamicIndex = Math.max(...page.shapes.flatMap((x, i) => x.role?.startsWith('dynamic') ? [i] : []));
+  assert.ok(dynamicIndex >= 0 && page.shapes.indexOf(second) > dynamicIndex, 'number is drawn after the dynamic');
+});
+
+test('expression text moves right of a dynamic it would bump into and paints in front of it (Star Carol 11\')', () => {
+  const s = small([[[4, 67, 'a']], [[4, 67, 'b']]]);
+  s.part.measures[1].directions = [{ kind: 'dynamic', onset: rational(0), text: 'p' }, { kind: 'expression', text: 'lightly', onset: rational(0) }];
+  const page = draw(s, { ...settings, musicMeasuresPerSystem: 2 })[0];
+  const text = page.shapes.find(x => x.role === 'expression');
+  const backing = page.shapes.find(x => x.role === 'dynamic-background');
+  const overlapsVertically = backing.y < text.y + text.size / 2 && backing.y + backing.height > text.y - text.size / 2;
+  assert.ok(!overlapsVertically || text.x >= backing.x + backing.width, 'text starts after the dynamic');
+  const last = i => Math.max(...page.shapes.flatMap((x, j) => i(x) ? [j] : []));
+  assert.ok(page.shapes.indexOf(text) > last(x => x.role?.startsWith('dynamic')), 'text is drawn after the dynamic');
+});
+
+test('condenseRests: "all" also condenses whole-measure rests after singing begins; partial rests stay full', () => {
+  const s = small([[[4, null]], [[2, 60, 'sing'], [2, 62, 'now']], [[4, null]], [[2, null], [2, 60, 'end']]]);
+  s.transcription.beatUnit = rational(1, 8);
+  const all = shapes(draw(s, { ...settings, musicMeasuresPerSystem: 4, condenseRests: 'all' }));
+  assert.deepEqual(all.filter(x => x.role === 'rest-count').map(x => x.eventId), ['m1e1', 'm3e1']);
+  assert.equal(all.filter(x => x.role === 'rest-dot' && x.eventId === 'm4e1').length, 4, 'a partial-measure rest keeps every beat');
+  const opening = shapes(draw(s, { ...settings, musicMeasuresPerSystem: 4 }));
+  assert.deepEqual(opening.filter(x => x.role === 'rest-count').map(x => x.eventId), ['m1e1'], 'default condenses only the opening');
+  assert.throws(() => parseLayout({ condenseRests: 'some' }), /condenseRests/);
+});
+
+test('the final system takes its measures\' typical widths instead of spanning the page; a hairpin ending there stops at its capsule (No Small Wonder mm47-48)', () => {
+  const measure = [[1, 60, 'one'], [1, 62, 'two'], [1, 64, 'three'], [1, 65, 'four']];
+  const s = small(Array.from({ length: 9 }, () => measure));
+  s.part.measures.at(-1).endBarline = 'end';
+  s.part.hairpins = [{ kind: 'diminuendo', from: { measure: 9, onset: rational(1, 2) }, to: { measure: 9, onset: rational(1) } }];
+  const all = shapes(draw(s));
+  const bars = all.filter(x => x.role === 'barline');
+  const rows = [...new Set(bars.map(x => x.y1))].sort((a, b) => a - b);
+  const last = rows.at(-1);
+  const lastBars = bars.filter(x => x.y1 === last).map(x => x.x1).sort((a, b) => a - b);
+  const fullRows = rows.slice(1, -1).map(y => Math.max(...bars.filter(x => x.y1 === y).map(x => x.x1)));
+  assert.ok(lastBars.length >= 3, 'final system holds at least two measures');
+  assert.ok(lastBars.at(-1) < Math.min(...fullRows) - 50, 'final staff ends well short of the full line');
+  const earlierWidths = rows.slice(0, -1).flatMap(y => {
+    const xs = [...new Set(bars.filter(x => x.y1 === y).map(x => Math.round(x.x1 * 10) / 10))].sort((a, b) => a - b);
+    return xs.slice(1).map((x, i) => x - xs[i]).filter(w => w > 20);
+  }).sort((a, b) => a - b);
+  const median = earlierWidths[Math.floor(earlierWidths.length / 2)];
+  const finalWidth = lastBars.find(x => x > lastBars[0] + 20) - lastBars[0];
+  assert.ok(Math.abs(finalWidth - median) < 2, `final measures use the typical width (${finalWidth} vs ${median})`);
+  const wedge = all.filter(x => x.role === 'diminuendo');
+  const capsuleEnd = Math.max(...all.filter(x => x.role === 'sung-dot' && x.eventId === 'm9e4').map(x => x.x)) + Math.max(settings.capsuleHeight / 2, settings.dotRadius + settings.capsuleEndPadding);
+  assert.ok(Math.max(...wedge.map(x => x.x2)) <= capsuleEnd + 1e-6, 'diminuendo stops at the capsule, not the final barline');
+});
+
+test('paired hairpins align at the higher position; a hairpin after a new note stays independent (No Small Wonder m48)', () => {
+  const s = small([[[1, 55, 'won', 'begin'], [3, 64, 'der', 'end']], [[1, 55, 'low'], [1, 55, 'mid'], [2, 57, 'more']]]);
+  s.part.hairpins = [
+    { kind: 'crescendo', from: { measure: 1, onset: rational(0) }, to: { measure: 1, onset: rational(1, 4) } },
+    { kind: 'diminuendo', from: { measure: 1, onset: rational(1, 4) }, to: { measure: 2, onset: rational(0) } },
+    { kind: 'crescendo', from: { measure: 2, onset: rational(1, 2) }, to: { measure: 2, onset: rational(1) } },
+  ];
+  const all = shapes(draw(s, { ...settings, musicMeasuresPerSystem: 2 }));
+  const backs = all.filter(x => x.role === 'hairpin-background').sort((a, b) => a.x - b.x);
+  assert.equal(backs.length, 3);
+  assert.equal(backs[0].y, backs[1].y, 'the < > pair shares one height');
+  assert.ok(backs[1].y + backs[1].height < settings.top + (68 - 64) * settings.semitoneStep - settings.capsuleHeight / 2, 'at the higher position, above the high note');
+  assert.ok(backs[2].y > backs[0].y, 'a hairpin after another sung note keeps its own lower position');
+  const lines = all.filter(x => x.role === 'crescendo' || x.role === 'diminuendo');
+  for (const back of backs) assert.equal(lines.filter(l => l.x1 >= back.x && l.x2 <= back.x + back.width && l.y1 >= back.y && l.y1 <= back.y + back.height).length, 2, 'wedge lines move with their backing');
+  const cresc = lines.filter(l => l.role === 'crescendo').sort((a, b) => a.x1 - b.x1).slice(0, 2), dim = lines.filter(l => l.role === 'diminuendo');
+  assert.ok(Math.min(...dim.map(l => l.x1)) - Math.max(...cresc.map(l => l.x2)) >= 10 - 1e-6, 'adjoining pair leaves a clear gap');
+});
+
+test('a hairpin ending at a dynamic points at it: same vertical center, tip just short of the letters (No Small Wonder m43)', () => {
+  const s = small([[[2, 66, 'face'], [2, 59, 'but']]]);
+  s.part.measures[0].directions = [{ kind: 'dynamic', onset: rational(1, 2), text: 'mp' }];
+  s.part.hairpins = [{ kind: 'diminuendo', from: { measure: 1, onset: rational(0) }, to: { measure: 1, onset: rational(1, 2) } }];
+  const all = shapes(draw(s));
+  const mark = all.find(x => x.role === 'dynamic'), box = all.find(x => x.role === 'dynamic-background');
+  const wedge = all.filter(x => x.role === 'diminuendo');
+  const tip = wedge.map(l => l.y2);
+  assert.ok(Math.abs((tip[0] + tip[1]) / 2 - mark.y) < 1e-6, 'tip is level with the dynamic');
+  assert.ok(Math.max(...wedge.map(l => l.x2)) <= box.x, 'tip stops before the letters');
+  assert.ok(box.x - Math.max(...wedge.map(l => l.x2)) <= 5, 'with only a small gap');
+});
+
+test('musicMeasuresBelowFit places that many fewer measures on each staff, widening them', () => {
+  const measure = [[1, 60, 'one'], [1, 62, 'two'], [1, 64, 'three'], [1, 65, 'four']];
+  const s = small(Array.from({ length: 12 }, () => measure));
+  const starts = p => shapes(draw(s, p)).filter(x => x.role === 'measure-number').map(x => Number(x.text));
+  const greedy = starts(settings), loose = starts({ ...settings, musicMeasuresBelowFit: 1 });
+  assert.equal(loose[1] - loose[0], greedy[1] - greedy[0] - 1, 'first staff holds one fewer measure');
+  assert.equal(loose[2] - loose[1], greedy[2] - greedy[1] - 1, 'a full later staff also holds one fewer');
+  assert.equal(loose.at(-1), 9, 'the final staff, which holds the rest, is not reduced');
+  assert.equal(parseLayout({ musicMeasuresBelowFit: 0 }).musicMeasuresBelowFit, 0);
+  assert.throws(() => parseLayout({ musicMeasuresBelowFit: -1 }), /musicMeasuresBelowFit/);
+  assert.throws(() => parseLayout({ musicMeasuresBelowFit: 1.5 }), /musicMeasuresBelowFit/);
+});
+
+test('multiMeasureRests draws a run of condensed rests as one counted bar; a rehearsal mark starts a new run (No Small Wonder mm1-18)', () => {
+  const s = small([[[4, null]], [[4, null]], [[4, null]], [[4, null]], [[4, null]], [[2, null], [2, 60, 'sing']]]);
+  s.part.measures[0].directions = [{ kind: 'expression', onset: rational(0), text: 'first' }];
+  s.part.measures[1].directions = [{ kind: 'expression', onset: rational(0), text: 'hidden' }];
+  s.part.measures[4].directions = [{ kind: 'rehearsal', onset: rational(0), text: 'A' }];
+  const p = { ...settings, musicMeasuresPerSystem: 1, multiMeasureRests: true };
+  const all = shapes(draw(s, p));
+  assert.deepEqual(all.filter(x => x.role === 'multi-rest-count').map(x => x.text), ['4'], 'measures 1-4 form one rest; measure 5 has a rehearsal mark');
+  assert.deepEqual(all.filter(x => x.role === 'measure-number').map(x => x.text), ['1', '5', '6'], 'numbering resumes after the run');
+  assert.deepEqual(all.filter(x => x.role === 'rest-count').map(x => x.eventId), ['m5e1'], 'a lone rest stays condensed');
+  assert.ok(!all.some(x => isDot(x) && x.eventId === 'm1e1'), 'no rest dot on the bar');
+  assert.deepEqual(all.filter(x => x.role === 'expression').map(x => x.text), ['first'], 'directions inside the run are not shown');
+  assert.equal(shapes(draw(s)).filter(x => x.role?.startsWith('multi-rest')).length, 0, 'off by default');
+  assert.throws(() => parseLayout({ multiMeasureRests: 'yes' }), /multiMeasureRests/);
+});
+
+test('an opening tempo word is printed above its metronome over the page-1 pitch index (Star Carol "Brightly")', () => {
+  const s = small([[[4, 60, 'a']], [[4, 60, 'b']]]);
+  const metronome = { unit: rational(1, 2), bpm: 136 };
+  s.part.measures[0].directions = [{ kind: 'tempo', onset: rational(0), text: 'Brightly', metronome }];
+  const all = draw(s)[0].shapes;
+  const word = all.filter(x => x.role === 'tempo');
+  assert.equal(word.length, 1, 'not repeated in the measure-1 text row');
+  const value = all.find(x => x.role === 'tempo-value');
+  assert.ok(word[0].bold && word[0].anchor === 'start');
+  assert.ok(word[0].x > settings.margin && word[0].x < settings.margin + settings.guideWidth, 'over the pitch index');
+  const dots = all.filter(x => x.role === 'tempo-dot').map(x => x.x);
+  const capsuleInset = Math.max(settings.capsuleHeight / 2, settings.dotRadius + settings.capsuleEndPadding);
+  assert.ok(Math.abs(word[0].x - (dots[0] - capsuleInset)) < 1e-9, 'left-aligned with the metronome capsule');
+  assert.ok(dots[1] - dots[0] < settings.beatSpacing, 'metronome dots are a little closer than beat spacing');
+  assert.ok(word[0].y < value.y - 14, 'above the metronome');
+  s.part.measures[0].directions = [{ kind: 'tempo', onset: rational(0), text: '', metronome }];
+  const plain = draw(s)[0].shapes;
+  const staffTop = shapes => Math.min(...shapes.filter(x => x.role === 'barline').map(x => x.y1));
+  assert.ok(staffTop(all) > staffTop(plain), 'the opening reserves a row for the word');
+  assert.ok(word[0].y - word[0].size / 2 > 0);
+});
+
+test('tempo words are bold upright; expressions stay italic (Star Carol "Poco largamente", "rall.", "cresc.")', () => {
+  const s = small([[[4, 60, 'a']], [[4, 60, 'b']]]);
+  s.part.measures[1].directions = [{ kind: 'expression', onset: rational(0), text: 'cresc.' }, { kind: 'tempo', onset: rational(0), text: 'rall.' }];
+  const all = shapes(draw(s, { ...settings, musicMeasuresPerSystem: 2 }));
+  const tempo = all.find(x => x.role === 'tempo'), expression = all.find(x => x.role === 'expression');
+  assert.ok(tempo.bold && !tempo.italic);
+  assert.ok(expression.italic && !expression.bold);
+});
+
+test('page 1 lets its opening marks rise into the title area when that fits another staff', () => {
+  const measures = Array.from({ length: 30 }, (_, i) => [[4, 60, `w${i}`]]);
+  const s = small(measures);
+  s.part.measures[0].directions = [{ kind: 'tempo', onset: rational(0), text: 'Brightly', metronome: { unit: rational(1, 2), bpm: 136 } }];
+  const titled = { ...settings, centerTitle: 'Title', centerSubtitle: 'Tenor', rightTitle: 'Words and music by\nSomeone', musicMeasuresPerSystem: 1, systemStep: 186 };
+  const firstPage = p => draw(s, p)[0].shapes;
+  const staves = shapes => shapes.filter(x => x.role === 'measure-number').length;
+  const raised = firstPage(titled);
+  assert.equal(staves(raised), titled.systems, 'page 1 holds a full page of staves');
+  const word = raised.find(x => x.role === 'tempo'), number = raised.find(x => x.role === 'measure-number' && x.text === '1');
+  const titleBottom = Math.max(...raised.filter(x => x.kind === 'text' && /Title|Tenor|Someone|Words/.test(x.text)).map(x => x.y + x.size / 2));
+  assert.ok(number.y - number.size / 2 > titleBottom, 'the staff and its measure number stay below the titles');
+  assert.ok(word.x + 80 < raised.find(x => x.text === 'Title').x - 40, 'the raised marks stay clear of the centered title');
+  const withLeft = firstPage({ ...titled, leftTitle: 'Left' });
+  assert.equal(staves(withLeft), titled.systems - 1, 'a left title keeps the marks below the title area');
+  const unraised = withLeft.find(x => x.role === 'measure-number' && x.text === '1');
+  assert.ok(number.y < unraised.y, 'the first staff moved up to make room');
+  assert.ok(word.y - word.size / 2 > 0, 'the raised word stays on the page');
+});
+
+test('a hairpin ending on the downbeat after a system break stays in its own system and does not claim that downbeat\'s dynamic (Bogoroditse Devo mm. 20-21)', () => {
+  const measure = [[1, 60, 'one'], [1, 62, 'two'], [1, 64, 'three'], [1, 65, 'four']];
+  const s = small(Array.from({ length: 12 }, () => measure));
+  const firstX = id => Math.min(...shapes(draw(s)).filter(x => x.role === 'sung-dot' && x.eventId === id).map(x => x.x));
+  const pages = draw(s);
+  const pageOf = n => pages.findIndex(page => page.shapes.some(x => x.eventId === `m${n}e1`));
+  // Two systems on one page open at the same x: measures a < k.
+  let a, k;
+  for (let i = 1; i <= 12 && !k; i++) for (let j = i + 2; j <= 12 && !k; j++)
+    if (pageOf(i) === pageOf(j) && Math.abs(firstX(`m${i}e1`) - firstX(`m${j}e1`)) < 1e-6 && Math.abs(firstX(`m${j - 1}e1`) - firstX(`m${j}e1`)) > 1) [a, k] = [i, j];
+  assert.ok(k, 'fixture has two systems on one page');
+  s.part.measures[k - 1].directions = [{ kind: 'dynamic', onset: rational(0), text: 'ff' }];
+  s.part.hairpins = [
+    { kind: 'crescendo', from: { measure: a, onset: rational(0) }, to: { measure: a, onset: rational(1, 2) } },
+    { kind: 'crescendo', from: { measure: k - 1, onset: rational(1, 2) }, to: { measure: k, onset: rational(0) } },
+  ];
+  const all = shapes(draw(s));
+  const ff = all.find(x => x.role === 'dynamic' && x.text === 'ff');
+  const dotY = id => all.find(x => x.role === 'sung-dot' && x.eventId === id).y;
+  assert.ok(Math.abs(ff.y - dotY(`m${k}e1`)) < 60, 'ff stays above its own note, not in an earlier system');
+  const wedges = all.filter(x => x.role === 'crescendo');
+  assert.ok(wedges.some(x => Math.abs((x.y1 + x.y2) / 2 - dotY(`m${k - 1}e3`)) < 60 && x.x1 > firstX(`m${k - 1}e1`)),
+    'the crescendo before the break is drawn in its own system');
+});
+
+test('a dynamic ending a hairpin is not lifted into a rehearsal letter; the letter stays clear and the < > pair aligns (Bogoroditse Devo mm. 8-9)', () => {
+  const s = small([[[1, 67, 'a'], [1, 67, 'b'], [2, 67, 'c']], [[4, 60, 'd']], [[4, 60, 'e']]]);
+  s.part.measures[1].directions = [{ kind: 'rehearsal', onset: rational(0), text: 'B' }, { kind: 'dynamic', onset: rational(0), text: 'pp' }];
+  s.part.hairpins = [{ kind: 'diminuendo', from: { measure: 1, onset: rational(1, 2) }, to: { measure: 2, onset: rational(0) } }];
+  s.part.hairpins.unshift({ kind: 'crescendo', from: { measure: 1, onset: rational(0) }, to: { measure: 1, onset: rational(1, 2) } });
+  const all = shapes(draw(s));
+  const frame = all.find(x => x.role === 'rehearsal-box'), letter = all.find(x => x.role === 'rehearsal');
+  const pp = all.find(x => x.role === 'dynamic'), center = role => { const l = all.filter(x => x.role === role); return (l[0].y1 + l[0].y2 + l[1].y1 + l[1].y2) / 4; };
+  assert.ok(pp.y > center('diminuendo') + 5, 'blocked by the letter, pp stays just above its own note instead of rising to the tip');
+  const level = role => all.filter(x => x.role === role).map(l => (l.y1 + l.y2) / 2);
+  assert.ok(Math.abs(Math.max(...level('crescendo')) - Math.max(...level('diminuendo'))) < 1e-6, 'the < > pair shares one height');
+  assert.equal(letter.y, frame.y + frame.height / 2, 'the letter moves with its frame');
+  for (const o of all.filter(x => ['dynamic-background', 'hairpin-background'].includes(x.role)))
+    assert.ok(!(o.x < frame.x + frame.width && o.x + o.width > frame.x && o.y < frame.y + frame.height && o.y + o.height > frame.y), `${o.role} clears the rehearsal box`);
+});
+
+test('a slur peaks smoothly over a higher inner note, and a near end stays raised over its note (Bogoroditse Devo m. 4)', () => {
+  const s = small([[[1, 60, 'a'], [1, 57], [1, 62], [1, 57]], [[4, 60, 'b']]]);
+  s.part.spans = [{ kind: 'slur', from: 'm1e1', to: 'm1e4' }];
+  const all = shapes(draw(s));
+  const arc = all.find(x => x.role === 'slur');
+  const nums = arc.d.match(/-?\d+(?:\.\d+)?/g).map(Number);
+  // M x y C c1 c2 apex C c1 c2 end ...: two cubic halves meet at the apex.
+  const [apexX, apexY] = [nums[6], nums[7]];
+  const peak = all.find(x => isDot(x) && x.eventId === 'm1e3');
+  assert.ok(Math.abs(apexX - peak.x) < 1e-6, 'apex is over the highest note');
+  assert.ok(Math.abs(nums[5] - apexY) < 1e-6 && Math.abs(nums[9] - apexY) < 1e-6, 'the arc is level (smooth) at the apex');
+  const capsuleTop = peak.y - settings.capsuleHeight / 2;
+  assert.ok(apexY < capsuleTop && apexY > capsuleTop - 14, `apex sits just above that capsule (${capsuleTop - apexY})`);
+  const end = all.find(x => isDot(x) && x.eventId === 'm1e4');
+  const [endX, endY] = [nums[12], nums[13]];
+  assert.ok(Math.abs(endX - end.x) < 1e-6, 'the arc still ends over its last note');
+  assert.ok(endY < end.y - settings.capsuleHeight / 2 - 5 - 1e-6, 'the near end need not drop down to its note');
+  assert.ok((endY - apexY) / (endX - apexX) <= 0.12 + 1e-6, 'the end falls gently from the apex');
+  for (const dot of all.filter(x => isDot(x) && /^m1e[2-3]$/.test(x.eventId)))
+    assert.ok(dot.y - settings.capsuleHeight / 2 > apexY, 'inner dots stay below the arc apex');
+});
+
+test('a same-pitch syllable of one word starting a new four-beat group gets a white divider (Star Carol mm. 67, 70 "Ma-ry")', () => {
+  const eight = events => { const s = small([events]); Object.assign(s.part.measures[0], { meter: { numerator: 8, denominator: 4 }, duration: rational(2) }); return s; };
+  const dividers = s => shapes(draw(s)).filter(x => x.role === 'syllable-divider');
+  const half = dividers(eight([[4, 62, 'Ma', 'begin'], [4, 62, 'ry', 'end']]));
+  assert.equal(half.length, 1);
+  assert.equal(half[0].color, '#ffffff');
+  assert.equal(dividers(eight([[3, 62, 'Ma', 'begin'], [5, 62, 'ry', 'end']])).length, 0, 'off the group boundary: no divider');
+  assert.equal(dividers(eight([[4, 62, 'Ma'], [4, 62, 'ry']])).length, 0, 'separate words keep the gray word divider');
+});
+
+test('a slur enclosing a tie and sharing an end note replaces the tie arc (Star Carol m. 70 "Ma-ry!" into m. 71)', () => {
+  const s = small([[[2, 62, 'Ma', 'begin'], [2, 62, 'ry', 'end']], [[1, 62], [3, null]]]);
+  s.part.spans = [{ kind: 'tie', from: 'm1e2', to: 'm2e1' }, { kind: 'slur', from: 'm1e1', to: 'm2e1' }];
+  const all = shapes(draw(s));
+  assert.equal(all.filter(x => x.role === 'slur').length, 1);
+  assert.equal(all.filter(x => x.role === 'tie').length, 0);
+  // Star Carol m. 6': the slur starts on the tied "glo" and runs on to "ry".
+  s.part.spans = [{ kind: 'tie', from: 'm1e1', to: 'm1e2' }, { kind: 'slur', from: 'm1e1', to: 'm2e1' }];
+  s.part.measures[0].events[1].lyrics = [];
+  const start = shapes(draw(s));
+  assert.equal(start.filter(x => x.role === 'tie').length, 0, 'a slur sharing the first note also covers the tie');
+});
+
+test('expression text stays clear of a dynamic that moved off the measure number (Go Where I Send Thee m. 75 "sub. p", "cresc.")', () => {
+  const s = small([[[4, 63, 'Born'], [4, 64, 'in']]]);
+  Object.assign(s.part.measures[0], { meter: { numerator: 8, denominator: 4 }, duration: rational(2) });
+  s.part.measures[0].directions = [{ kind: 'dynamic', onset: rational(0), text: 'sub. p' }, { kind: 'expression', onset: rational(1), text: 'cresc.' }];
+  const all = shapes(draw(s));
+  const box = t => { const w = measureText(t.text, t.size, t.fontFamily, t.bold ? 700 : 400), left = t.anchor === 'start' ? t.x : t.x - w / 2; return { left, right: left + w, top: t.y - t.size / 2, bottom: t.y + t.size / 2 }; };
+  const dynamic = box(all.find(x => x.role === 'dynamic')), text = box(all.find(x => x.role === 'expression'));
+  assert.ok(!(text.left < dynamic.right && text.right > dynamic.left && text.top < dynamic.bottom && text.bottom > dynamic.top), 'cresc. does not overlap sub. p');
 });

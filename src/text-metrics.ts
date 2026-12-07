@@ -1,4 +1,4 @@
-import { weightedFamily } from './font-families.js';
+import { bundledFace, weightedFamily } from './font-families.js';
 import PDFDocument from 'pdfkit';
 import { fontResolver } from './pdf.js';
 
@@ -9,10 +9,12 @@ export function createTextMeasurer(): MeasureText {
   const resolveFont = fontResolver();
   const cache = new Map<string, number>();
   return (text, size, family, weight = 400) => {
+    // Bundled faces select weights by family alias; installed fonts by bold.
+    const bold = !bundledFace(family) && weight >= 600;
     family = weightedFamily(family, weight);
-    const key = JSON.stringify([text, size, family]);
+    const key = JSON.stringify([text, size, family, bold]);
     if (!cache.has(key)) {
-      doc.font(resolveFont(family, false, false)).fontSize(size);
+      doc.font(resolveFont(family, bold, false)).fontSize(size);
       cache.set(key, doc.widthOfString(text));
     }
     return cache.get(key)!;

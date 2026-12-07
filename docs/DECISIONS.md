@@ -130,7 +130,7 @@ This file records decisions already made so future work does not repeatedly reop
 
 **Decision:** Draw a large fermata above its capsule, centered horizontally on the capsule.
 
-**Consequence:** Store a semantic `fermata` flag on the sung event. Derive position from capsule geometry using common rules, without changing musical time or adding score-specific renderer conditions.
+**Consequence:** Store a semantic `fermata` flag on the sung event (later also on a rest, for O Holy Night m. 75). Derive position from capsule geometry using common rules, without changing musical time or adding score-specific renderer conditions.
 
 ## D-023 — Divided Tenors on a shared pitch grid
 
@@ -150,6 +150,8 @@ This file records decisions already made so future work does not repeatedly reop
 
 **Consequence:** Derive dot count from the meter and chosen ACN beat unit, including for pickup measures. Keep the marker clear of lyrics and reserve its vertical space in pagination.
 
+**Later review (user, As the Dark Awaits the Dawn):** With so many meter changes, the dots are too busy. Each change capsule now shows the beat count, a times symbol, and one dot, at the same full width. The index's beat example keeps all its dots.
+
 ## D-026 — Traditional slurs and ties above notes
 
 **Decision:** Slurs and ties look like traditional curved notation but always appear above the notes because lyrics occupy the space below.
@@ -159,3 +161,106 @@ This file records decisions already made so future work does not repeatedly reop
 ## D-027 — Eighth-note ACN beats for Rachmaninov
 
 **Decision:** Use `transcription.beatUnit = 1/8` for this score. Its 4/4 measures have eight ACN beats and its 6/4 measures twelve. Preserve all original durations, onsets, and meters. The incomplete opening still has its actual duration, while its index displays the full eight-dot signature. This supersedes the earlier four/six-dot choice for this transcription.
+
+## D-028 — Unfolded repeats keep original measure numbers with primes
+
+**Decision:** Measures copied by unfolding a repeat display their original measure numbers, primed per instance (`14`, `14'`, `14''`). Measures after the repeat resume the original numbering. Rehearsal letters take the same primes. This supersedes the consecutive display numbering previously used for Tallis, and extends D-017.
+
+**Consequence:** The renderer derives display labels from `repeatOf` provenance (or an explicit `sourceNumber`), without editing saved scores. Internal measure `number` values remain unique and consecutive.
+
+## D-029 — Generated front covers
+
+**Decision:** Generate the front cover from the score's `.acn-layout.json` `cover` settings (text and one color), reproducing the user's PowerPoint cover template instead of composing each cover by hand.
+
+**Consequence:** The full PDF starts with the cover page, followed by the music; the cover is also written as a standalone SVG/PDF. Generic defaults live in `default-layout.json`; personal text stays in the score layout. The flourish is a bundled indexed PNG recolored by palette. Cover fonts come from the user's installed fonts and are embedded in the PDF, not committed. Geometry is provisional.
+
+## D-030 — Liturgical dates on covers
+
+**Status:** Superseded by D-034 (1928 Prayer Book seasons).
+
+**Decision:** Cover dates are calculated, in the user's style after the 1979 Book of Common Prayer seasons. Weeks begin on Sunday; "the Nth Week after Epiphany/Pentecost" begins on the Nth Sunday after it; the weeks before Ash Wednesday and Advent are the "Last Week after …"; Ash Wednesday is "the first day of Lent". Easter uses the Gregorian computus.
+
+**Consequence:** These rules reproduce every dated example cover from its save date. The Thou Art Holy cover's "Seventeenth Week after Trinity" matches the 17th week after **Pentecost** (the 16th after Trinity), so counting is from Pentecost. Names for Advent, the Twelve Days of Christmas, Epiphany, Holy Week, Easter, Ascension, Pentecost week, and Trinity Sunday are provisional until the user confirms them. `{date}` defaults to the day of rendering; a fixed `date` keeps a cover stable.
+
+## D-031 — Clef chart and copyright notice at the end of the score
+
+**Decision:** End each rendered score with the reference PDF's clef-comparison chart and copyright notice, including the ACN logotype. With a front cover, it fills the back cover (an unnumbered final page after an even page, inserting a blank page if needed). Without a cover, place it at the foot of the last page if there is room, or on the otherwise-blank even page after an odd last page; omit it otherwise. Use the score's color settings and the current year.
+
+**Consequence:** The logotype and acorn are the user's high-resolution originals (`assets/cover/`), and the CC badge is a raster extracted from the reference PDF; the music and clefs remain vector. The notice text matches the reference, including its repeated license sentence, pending the user's review. Geometry is provisional.
+
+## D-032 — Traditional multi-measure rests for long tacets
+
+**Decision:** At the user's request, No Small Wonder's 18 tacet opening measures use one traditional multi-measure rest symbol (a thick bar with "18" above) rather than 18 condensed capsules.
+
+**Consequence:** Implemented as the common score-wide setting `multiMeasureRests` (default off, so Star Carol's confirmed per-measure capsules are unchanged). It merges runs of condensed whole-measure rests, keeps original measure numbering, and breaks runs at rehearsal marks, repeats, and special barlines.
+
+## D-033 — Word baselines split for wide spreads and staff breaks
+
+**Decision:** Syllables of one word share a baseline only within a staff, and only while no syllable is more than a minor third above the word's lowest. Higher syllables take their own height; a word broken across staffs is aligned separately on each staff.
+
+**Reason:** User review of No Small Wonder (mm. 22, 26, 36, 38): lyrics far below their own dots were hard to read. Supersedes the cross-system part of the earlier word-baseline rule (Tallis 15–16). The 3-semitone threshold is provisional.
+
+## D-034 — Cover dates follow the 1928 Prayer Book seasons
+
+**Decision:** Express cover dates with the seasons of the 1928 (American) Book of Common Prayer, which groups its Collects under ADVENT SEASON, CHRISTMASTIDE, EPIPHANY SEASON, PRE-LENTEN SEASON, LENTEN SEASON, PASSIONTIDE, EASTERTIDE, ASCENSIONTIDE, WHITSUNTIDE, and TRINITY SEASON (Society of Archbishop Justus transcription). Seasons use "-tide" names (Epiphanytide, Trinitytide); Advent, Pre-Lent, and Lent keep their plain names. Sundays use the book's names ("the Twenty-Fourth Sunday after Trinity", "Septuagesima Sunday", "the Sunday next before Advent").
+
+**Consequence:** Supersedes D-030's 1979 seasons. Weeks still begin on Sunday: "the Nth Week of Trinitytide" begins on the Nth Sunday after Trinity, and the week before Advent is "the Last Week of Trinitytide". Advent Sunday is the nearest Sunday to St. Andrew (30 November). "On the first day of Lent" is kept for Ash Wednesday. The wording of the plain-named seasons, Passiontide weekdays, Ascensiontide weekdays, and the week of Trinity Sunday is provisional. Full rules, sources, and phrase tables: `docs/LITURGICAL-DATES.md`.
+
+## D-035 — Bogoroditse Devo re-transcribed from the original rehearsal score
+
+**Decision:** The user supplied the original rehearsal score (two-page scan with handwritten phonetic underlay). It replaces the earlier draft made from a downloaded MuseScore-engraved edition. At the user's direction: phonetic underlay as handwritten; title *Bogoroditse Devo*; cover color #1E4D9B; eighth-note ACN beats; tempo and other markings translated to English; the red handwritten "2nds → ALTOS" note in mm. 14–20 ignored. Both Tenors share one pitch grid and divide only where the printed Tenor staff divides (m. 20 beat 6 – m. 25).
+
+**Consequence:** The earlier English and Church Slavonic drafts were archived, not deleted, under `acn-scores/Rachmaninoff - Bogoroditse Devo/Archive/`. Two common layout fixes came from review: hairpins ending at a system break no longer claim the next system's dynamic, and rehearsal letters rise above dynamics raised into their row (see ACN-SPEC, hairpin and direction placement).
+
+## D-036 — Bogoroditse Devo layout review: two pages, lower arcs and hairpins
+
+**Decision:** At the user's request, the score fits on two music pages: at most four measures per system, `capsuleEndPadding` 5 and `beatSpacing` 16 (later 15, D-037) as score-wide overrides. Breaks fall at 1–3, 4–7, 8–11, 12–15, 16–19 | 20–22, 23–24, 25–28. The requested 23–25 grouping cannot coexist with 1–3 under score-wide settings. Common rules adopted from review: arcs peak low over a higher inner note; marks clear an arc's actual height over their span; a hairpin's dynamic is not lifted into a rehearsal letter or tempo text (otherwise unchanged); paired hairpins take their lowest common clear height; a dynamic moves right off a measure number; twelve-beat subdivision lines are dotted.
+
+**Consequence:** See ACN-SPEC (hairpin placement, arcs, measure numbers, twelve-beat subdivision). No Small Wonder m. 43 is unchanged by the user's choice.
+
+## D-037 — Lyric alignment by capsule; smoother apex arcs; wedge-based hairpin clearance
+
+**Decision:** From the user's second Bogoroditse Devo review:
+- A syllable is centered under its first dot only when that dot is a capsule by itself. Two-dot syllables stay centered under their pair (counted within the measure). Otherwise the text's left edge aligns with the first dot's left edge.
+- A syllable on beat 7 of a twelve-beat measure clears the dotted line.
+- A midway hyphen that would sit on a capsule drops to the lower baseline.
+- Apex arcs are two smooth curves with curvature matched at the peak, slightly higher. A near end falls gently and may stay above its note.
+- Hairpins clear arcs by their wedge, with clearance growing with the opening.
+- A single dynamic higher than its hairpin no longer lifts it.
+- A hairpin chained to one joined with a dynamic comes level with it.
+
+**Consequence:** This supersedes the "centered under the first dot" rule from *If Ye Love Me* m. 1: there "If" (three dots) now starts at its dot. One-dot syllables inside shared capsules (Tallis "keep my", Star Carol "Beth-le") also start at their dots. Bogoroditse Devo uses `beatSpacing` 15 so that page 2 keeps the 20–22 | 23–24 | 25–28 breaks.
+
+## D-038 — Soloist cues in traditional notation above the ACN staff
+
+**Decision:** For O Holy Night (Clydesdale), show the soloist's line before tenor entrances in traditional notation on a very small stave above the tenor's ACN staff (user). Start with one 26-measure rest; mm. 27–30 show tenor rest capsules with the soloist above; mm. 31–33 show only the tenor. One ACN dot is an eighth note.
+
+**Consequence:** New semantic `part.cues` (spelled pitches, traditional durations, lyrics, ties/slurs) and a common cue engraver (`src/cue-layout.ts`, glyphs from Noto Music in `src/cue-glyphs.ts`). Cued measures are never condensed. The cover's `otherParts` line now appears when a score has cues. The same "cue only the rest measures leading into an entrance" pattern was applied to the score's later entrances, pending review. Geometry is provisional.
+
+**Later review (user):** Soloist staves are gray. The clef appears only on page 1. Key signatures are not drawn; accidentals replace them (approved from the assistant's recommendation). Page 1's three staves are spread apart, with extra bottom margin. Cued rests never connect to sung capsules (mm. 38, 41). Mm. 50–54 are labeled “Women”, not “Soloist”.
+
+**As the Dark Awaits the Dawn (user):** mm. 1–10 show only the Soprano/Alto line, with no ACN staves; the ACN index precedes m. 11. Implemented as the score-wide setting `openingCuesAlone`, so the choice of measures stays in `part.cues` and no measure-specific layout is needed.
+
+## D-039 — Leaps of a minor third split a word's lyric baseline
+
+**Decision:** A syllable exactly a minor third above its word's lowest syllable also takes its own height when it is reached by a leap of a minor third or more between neighboring syllables, rather than stepwise (user, Star Carol m. 6: "Beth-lee" on G3 rises above "hem," on E3). Syllables more than a minor third above the lowest still always split (D-033).
+
+**Consequence:** Tallis mm. 18–19 "for-ev-er" (A3–B3–C4, stepwise) keeps one baseline. A two-syllable word with a direct minor-third leap (e.g. A3–C4) now splits. The threshold remains provisional.
+
+## D-040 — White syllable dividers at four-beat groups; a slur through a tie replaces the tie arc
+
+**Decision:** From the user's Star Carol review: in m. 70, "Ma" (beats 1–4) and "ry!" (beats 5–8) on one D capsule are separated by a white vertical line. Common rule (user's choice): a same-pitch syllable of the same word that begins on a four-beat group boundary gets a white divider, like rest beat groups; other same-word syllable changes keep only their small gap. Every "Ma-ry" is slurred over the whole word; in m. 70 the slur runs through the tie into m. 71, and a slur ending on a tie's last note replaces the tie arc so one arc covers the word.
+
+**Consequence:** Star Carol mm. 67 and 70 get white dividers. The slurs are semantic score edits (`part.spans`); the tie is kept in the data. Tie arcs not ending where an enclosing slur ends are unchanged.
+
+**Later (user, Star Carol m. 6′):** "glo-ry," is slurred over the whole word, from the tied "glo" through "ry,". The tie-arc rule now covers a slur sharing either the tie's first or last note.
+
+## D-041 — Bass-clef cues, chord cues, clefs when they change, and a lead-in rest
+
+**Decision:** For Go Where I Send Thee (André Thomas, tenor), the user chose:
+- eighth-note ACN beats (4/4 and 2/2 = 8 dots, 4/2 = 16);
+- a traditional multi-measure rest for the tacet mm. 1–15, a full rest in m. 16, then the Bass on a small traditional stave (mm. 17–18);
+- a cue stave's clef is shown when it changes (first cue stave, then whenever the clef differs from the cue stave before);
+- the divided Sopranos and the Altos in mm. 59–60, singing the same rhythm together, as one Soprano & Alto stave of chords.
+
+**Consequence:** Cues may now be `clef: "bass"`, and cue events may carry `chord` pitches. The common renderer draws chords with one stem, stacked accidentals and a tie per held pitch. The clef rule leaves O Holy Night and As the Dark Awaits the Dawn unchanged (all cues there are treble). The full m. 16 is the new score-wide setting `cueLeadInRests` (default 0, so O Holy Night's confirmed 26-bar rest still runs up to its cue). A rendering fix came from this score: a dynamic moved off a measure number no longer lands on expression text placed beside it (m. 75 “sub. p” / “cresc.”). The Baritone Solo is not cued. Open questions are in the piece's `review.json`.

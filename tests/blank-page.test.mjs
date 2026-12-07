@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { layoutBlankPage, blankPageDefaults } from '../dist/layout.js';
 import { lineColor, noteColor, pitchName } from '../dist/pitch.js';
 import { renderSvg } from '../dist/svg.js';
+import { parseLayout } from '../dist/settings.js';
 
 test('chromatic pitch names and landmark colors repeat each octave', () => {
   assert.deepEqual(Array.from({ length: 12 }, (_, i) => pitchName(48 + i)),
@@ -64,7 +65,7 @@ test('pitch index policies use one-based page parity and reclaim index space', (
       const expected = policy === 'every' || pageNumber % 2 === (policy === 'odd' ? 1 : 0);
       assert.equal(page.hasPitchIndex, expected);
       assert.equal(page.shapes.filter(s => s.kind === 'ellipse').length, expected ? 21 : 0);
-      const firstNumber = page.shapes.find(s => s.kind === 'text' && /^\d+$/.test(s.text));
+      const firstNumber = page.shapes.find(s => s.role === 'measure-number');
       assert.equal(firstNumber.x, (expected ? 176 : 48) + 12);
       assert.equal(firstNumber.text, String((pageNumber - 1) * 20 + 1));
     }
@@ -133,4 +134,16 @@ test('pitch-based note mode colors index labels by pitch and keeps lettering whi
     const second = layoutBlankPage(options, 2);
     assert.deepEqual(layoutBlankPage({ ...options, noteColorMode: 'pitch-based' }, 2), { ...second, shapes: second.shapes.map(softenLine) });
   }
+});
+
+test('corner titles may use two lines; center titles stay single-line', () => {
+  const settings = { ...blankPageDefaults, pages: 1, centerTitle: 'Star Carol', centerSubtitle: 'Tenor', rightTitle: 'Words and music by\nJohn Rutter' };
+  const texts = layoutBlankPage(settings, 1).shapes.filter(s => s.kind === 'text');
+  const by = texts.find(s => s.text === 'Words and music by'), name = texts.find(s => s.text === 'John Rutter');
+  const title = texts.find(s => s.text === 'Star Carol'), subtitle = texts.find(s => s.text === 'Tenor');
+  assert.equal(by.y, title.y);
+  assert.equal(name.y, subtitle.y, 'second line shares the subtitle line');
+  assert.equal(name.anchor, 'end');
+  assert.throws(() => parseLayout({ rightTitle: 'a\nb\nc' }), /two lines/);
+  assert.throws(() => parseLayout({ centerTitle: 'a\nb' }), /single-line/);
 });
