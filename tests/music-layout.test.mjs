@@ -591,6 +591,24 @@ test('breaths end capsules, reserve space, and stay with their preceding notes a
   assert.throws(() => draw(rest), /breathAfter/);
 });
 
+test('parenthesized breaths enclose the comma in parentheses and reserve room for them', () => {
+  const s = small([[[2, 60, 'sing'], [2, 60, 'again']], [[4, 62, 'next']]]);
+  const events = s.part.measures.flatMap(m => m.events);
+  events[0].breathAfter = 'parenthesized';
+  const p = { ...settings, musicMeasuresPerSystem: 1, systems: 1 };
+  const shapes = draw(s, p)[0].shapes;
+  const comma = shapes.find(shape => shape.role === 'breath-mark');
+  const parens = shapes.filter(shape => shape.role === 'breath-paren');
+  assert.equal(comma.text, ',');
+  assert.deepEqual(parens.map(shape => shape.text), ['(', ')']);
+  assert.ok(parens.every(shape => shape.eventId === events[0].id && shape.fill === '#000000' && shape.size < comma.size));
+  assert.ok(parens[0].x < comma.x && comma.x < parens[1].x);
+  const inset = Math.max(p.capsuleHeight / 2, p.dotRadius + p.capsuleEndPadding);
+  const next = shapes.find(shape => isDot(shape) && shape.eventId === events[1].id);
+  assert.ok(parens[1].x + measureText(')', parens[1].size, parens[1].fontFamily) < next.x - inset, 'closing parenthesis clears the next capsule');
+  assert.equal(shapes.filter(shape => shape.role === 'capsule').length, 2, 'a parenthesized breath also ends its capsule');
+});
+
 test('fermatas center over the containing capsule and follow its marked system segment', () => {
   const s = small([[[2, 60, 'hold'], [2, 60]], [[4, 60, 'on']]]);
   const held = s.part.measures[0].events[1];

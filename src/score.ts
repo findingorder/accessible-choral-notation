@@ -23,8 +23,11 @@ export interface Lyric {
 export interface ScoreEvent {
   id: string;
   kind: 'note' | 'rest';
-  /** A breath after this sung event, without changing its musical duration. */
-  breathAfter?: boolean;
+  /**
+   * A breath after this sung event, without changing its musical duration.
+   * "parenthesized" draws the breath mark in parentheses, as marked in the source.
+   */
+  breathAfter?: boolean | 'parenthesized';
   /** A hold on this note or rest, displayed above its capsule. */
   fermata?: boolean;
   onset: Rational;

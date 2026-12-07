@@ -398,6 +398,8 @@ A breath mark is a **large black comma to the right of the capsule** after which
 
 The working Tallis score has a breath after “er,” in measure 13.
 
+**Parenthesized breaths (confirmed, user, Manz *E'en So, Lord Jesus, Quickly Come* mm. 3, 11, 31):** where the source marks a breath in parentheses, ACN shows the same comma enclosed in parentheses. Semantic value `breathAfter: "parenthesized"`. Its musical meaning is not defined by ACN; it reproduces the source marking. Otherwise it behaves like any breath: it ends the capsule, reserves room (now including both parentheses), and sounds as a breath in MIDI. The parentheses' size (0.6 × the comma) and position are provisional.
+
 ### Rehearsal markers — confirmed
 
 - Rehearsal markers from the score used by the conductor may optionally be included in the ACN part.

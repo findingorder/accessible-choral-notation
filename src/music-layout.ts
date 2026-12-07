@@ -246,7 +246,7 @@ export function layoutMusic(input: AcnScore, p: LayoutSettings, measureText: Mea
   const lyricOwners = new Map<string, number>();
   plans.forEach((plan, i) => plan.lyrics.forEach(span => { if (!lyricOwners.has(lyricKey(span.first))) lyricOwners.set(lyricKey(span.first), i); }));
   const ownedLyrics = plans.map((plan, i) => new Set(plan.lyrics.filter(span => lyricOwners.get(lyricKey(span.first)) === i).map(span => span.first.event.id)));
-  const musical = (shape: Shape): boolean => !!shape.role && /^(capsule|sung-|rest-|word-divider|breath-mark|fermata-|slur$|tie$|lyric|dynamic|hairpin|crescendo$|diminuendo$|tempo$|expression$|rehearsal(-box)?$)/.test(shape.role);
+  const musical = (shape: Shape): boolean => !!shape.role && /^(capsule|sung-|rest-|word-divider|breath-(mark|paren)|fermata-|slur$|tie$|lyric|dynamic|hairpin|crescendo$|diminuendo$|tempo$|expression$|rehearsal(-box)?$)/.test(shape.role);
   for (const [pageIndex, page] of primary.entries()) {
     let all = rendered.flatMap((pages, voice) => pages[pageIndex].shapes.filter(shape =>
       (voice === 0 || musical(shape)) && (!shape.role?.startsWith('lyric') || !shape.eventId || ownedLyrics[voice].has(shape.eventId))));
@@ -368,7 +368,10 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   const wordDividerColor = p.noteColorMode === 'pitch-based' ? '#999999' : '#666666';
   const breathSize = 3 * p.capsuleHeight, breathGap = 4;
   const breathWidth = measureText(',', breathSize, p.serifFont);
-  const breathSpace = breathWidth + 2 * breathGap;
+  // A parenthesized breath encloses the same comma in smaller parentheses.
+  const parenSize = 0.6 * breathSize, parenWidth = measureText('(', parenSize, p.serifFont);
+  const breathSpace = (e: { event: ScoreEvent }): number => e.event.breathAfter ?
+    breathWidth + 2 * breathGap + (e.event.breathAfter === 'parenthesized' ? 2 * parenWidth : 0) : 0;
   if (p.systems > 1 && p.systemStep < staffHeight + 36) throw new Error('Music needs more space between systems for lyrics and markings. Increase systemStep or reduce systems/semitoneStep.');
   const flat: EventLayout[] = [];
   // Whole-measure rests before the first sung note (or anywhere, with
@@ -510,7 +513,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     if (e.group === next.group || e.measure !== next.measure) continue;
     const step = dotStep(e);
     const trailing = e.width - (e.dots.length - 1) * step;
-    e.trailingSpace = Math.max(0, 2 * capsuleInset + 4 + (e.event.breathAfter ? breathSpace : 0) - trailing - next.gap);
+    e.trailingSpace = Math.max(0, 2 * capsuleInset + 4 + breathSpace(e) - trailing - next.gap);
     e.width += e.trailingSpace;
   }
   // In a twelve-beat measure the dotted divider falls midway between the
@@ -592,7 +595,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     m.endPadding = Math.max(endsCapsule ? capsuleInset + p.measureEndPadding : pad, lyricRight(last) + 2, hyphenEnd);
     if (first.condensed) m.startPadding = Math.max(m.startPadding, condensedLeft + p.measureStartPadding + condensedMeasurePad);
     if (last.condensed) m.endPadding = condensedRight(last) + p.measureEndPadding + condensedMeasurePad;
-    if (last.event.breathAfter) m.endPadding += breathSpace;
+    m.endPadding += breathSpace(last);
     // Measure end clearance from the innermost stroke of a compound barline,
     // not the outer staff edge; the bar must not consume capsule padding.
     const endBarInset = m.source.repeatCount ? 5 + p.barLineWidth / 2
@@ -908,9 +911,16 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       { kind: 'path', d: halfDot(dot.x, y(e), p.dotRadius, dot.edge!), fill, role: `${e.event.kind === 'note' ? 'sung' : 'rest'}-half-${dot.edge}`, eventId: e.event.id } :
       circle(dot.x, y(e), p.dotRadius, fill, e.event.kind === 'note' ? 'sung-dot' : 'rest-dot', e.event.id));
     if (e.event.breathAfter) {
-      target.push({ kind: 'text', text: ',', x: e.dots.at(-1)!.x + capsuleInset + breathGap,
-        y: y(e) - breathSize * 0.35, size: breathSize, fontFamily: p.serifFont,
-        anchor: 'start', fill: '#000000', role: 'breath-mark', eventId: e.event.id });
+      const parenthesized = e.event.breathAfter === 'parenthesized';
+      let x = e.dots.at(-1)!.x + capsuleInset + breathGap;
+      const mark = (text: string, size: number, dy: number, role: string): void => {
+        target.push({ kind: 'text', text, x, y: y(e) - dy, size, fontFamily: p.serifFont,
+          anchor: 'start', fill: '#000000', role, eventId: e.event.id });
+      };
+      const parenDy = breathSize * 0.35 + parenSize * 0.1;
+      if (parenthesized) { mark('(', parenSize, parenDy, 'breath-paren'); x += parenWidth; }
+      mark(',', breathSize, breathSize * 0.35, 'breath-mark');
+      if (parenthesized) { x += breathWidth; mark(')', parenSize, parenDy, 'breath-paren'); }
     }
   }
   // White rest dividers align to measure beat groups, never to capsule-relative counts.
