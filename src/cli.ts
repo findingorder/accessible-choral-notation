@@ -4,6 +4,7 @@ import { basename, dirname, extname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { layoutBlankPage } from './layout.js';
 import { ensureScoreLayout, loadLayout } from './layout-settings.js';
+import { musicPageLayout } from './settings.js';
 import { parseScore } from './score-reader.js';
 import { layoutMusic } from './music-layout.js';
 import { createTextMeasurer } from './text-metrics.js';
@@ -92,13 +93,15 @@ Rendering writes a single multipage PDF named after the output base. When the sc
     const settings = await loadLayout(values.layout, values.render);
     // Music ends with the clef-comparison chart and copyright notice, when there is room.
     // With a front cover, it fills the back cover instead.
-    const scenes = score ? appendClefChart(layoutMusic(score, settings, createTextMeasurer()), settings, createTextMeasurer(), undefined, !!settings.cover.title.trim()) :
-      Array.from({ length: settings.pages }, (_, i) => layoutBlankPage(settings, i + 1));
+    // Music pages are laid out on a page enlarged by 1 / scale, then printed at the real size.
+    const pageSettings = musicPageLayout(settings);
+    const scenes = score ? appendClefChart(layoutMusic(score, pageSettings, createTextMeasurer()), pageSettings, createTextMeasurer(), undefined, !!settings.cover.title.trim()) :
+      Array.from({ length: settings.pages }, (_, i) => layoutBlankPage(pageSettings, i + 1));
     await mkdir(dirname(output), { recursive: true });
     const pdfPages: PdfPage[] = [];
     for (let pageNumber = 1; pageNumber <= scenes.length; pageNumber++) {
       const pageOutput = output.slice(0, -4) + `-page-${pageNumber}.svg`;
-      const svg = renderSvg(scenes[pageNumber - 1], embeddedFontCss(scenes[pageNumber - 1]));
+      const svg = renderSvg(scenes[pageNumber - 1], embeddedFontCss(scenes[pageNumber - 1]), settings);
       pdfPages.push({ svg, width: settings.width, height: settings.height });
       if (values.svg) {
         await writeFile(pageOutput, svg, 'utf8');
