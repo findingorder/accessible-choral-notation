@@ -919,7 +919,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       };
       // Align the parentheses with the comma's ink, which hangs below its
       // baseline; a parenthesis's ink centers about a quarter em above its own.
-      const parenDy = breathSize * (0.35 - 0.11) - parenSize * 0.25;
+      const parenDy = breathSize * (0.35 - 0.15) - parenSize * 0.25;
       if (parenthesized) { mark('(', parenSize, parenDy, 'breath-paren'); x += parenWidth; }
       mark(',', breathSize, breathSize * 0.35, 'breath-mark');
       if (parenthesized) { x += breathWidth; mark(')', parenSize, parenDy, 'breath-paren'); }
