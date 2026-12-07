@@ -24,6 +24,9 @@ export function parseScore(value: unknown): AcnScore {
     requireValue(m && Number.isSafeInteger(m.number) && m.number > previousNumber, 'measure numbers must increase');
     requireValue(m.repeatOf === undefined || (Number.isSafeInteger(m.repeatOf) && measureNumbers.has(m.repeatOf)), `measure ${m.number} repeatOf must identify an earlier measure`);
     measureNumbers.add(m.number);
+    requireValue(m.pickup === undefined || typeof m.pickup === 'boolean', `measure ${m.number}: pickup must be a boolean`);
+    requireValue(!m.pickup || (m === score.part.measures[0] && m.duration && m.meter &&
+      m.duration.numerator * m.meter.denominator < m.meter.numerator * m.duration.denominator), `measure ${m.number}: only the first measure can be a pickup, and it must be shorter than its meter`);
     previousNumber = m.number;
     requireValue(m.sourceNumber === undefined || (Number.isSafeInteger(m.sourceNumber) && m.sourceNumber > 0), `measure ${m.number} source number`);
     fraction(m.duration, `measure ${m.number} duration`, true);
@@ -33,7 +36,7 @@ export function parseScore(value: unknown): AcnScore {
     for (const e of m.events) {
       requireValue(e && ['note', 'rest'].includes(e.kind) && typeof e.id === 'string' && e.id && !ids.has(e.id), `measure ${m.number} event identity`);
       ids.add(e.id);
-      requireValue(e.breathAfter === undefined || (e.kind === 'note' && typeof e.breathAfter === 'boolean'), `event ${e.id}: breathAfter must be a boolean on a sung note`);
+      requireValue(e.breathAfter === undefined || (e.kind === 'note' && (typeof e.breathAfter === 'boolean' || e.breathAfter === 'parenthesized')), `event ${e.id}: breathAfter must be a boolean or "parenthesized" on a sung note`);
       requireValue(e.fermata === undefined || typeof e.fermata === 'boolean', `event ${e.id}: fermata must be a boolean`);
       fraction(e.onset, `event ${e.id} onset`);
       fraction(e.duration, `event ${e.id} duration`, true);

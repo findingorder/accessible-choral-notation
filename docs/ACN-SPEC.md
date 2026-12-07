@@ -269,7 +269,7 @@ Full dots represent whole beats using the transcriber's chosen beat unit. At eve
 7. What are the exact alignment and vertical offset for optional beat-count labels?
 8. How is a new articulation at the same pitch indicated when there is no rest?
 9. When do adjacent gray shapes touch, overlap, or remain separated?
-10. How are pickup measures and incomplete measures handled?
+10. How are incomplete measures other than an opening pickup handled? (Opening pickup: see “Pickup measures” below.)
 11. What grouping or other details, beyond the beat dots, are required in the example time-signature capsule?
 12. Resolved: time-signature capsules accompany pitch indexes; each meter change is additionally marked beneath its first measure.
 13. Which half beats are paired? Unpaired orientation at capsule beginnings and ends, when alone, and inside a capsule with full dots on both sides, and facing-pair orientation across a pitch change, are confirmed above.
@@ -393,11 +393,17 @@ Opening metronome tempo appears above the first-page pitch index: a capsule of b
 - A hairpin ending on the downbeat of a measure that begins the next system (or page) ends at the right edge of its own system; it does not point at that downbeat's dynamic, which stays in its own system (Bogoroditse Devo mm. 20–21 into *ff*, mm. 25–26). Likewise a hairpin only points at a dynamic drawn in its own system, even when another system on the page opens at the same x.
 - Implemented prototype: semantic crescendo/diminuendo spans use exact measure/onset endpoints. Draw a black wedge above the highest pitch in the entire span; its opening continues proportionally across system/page breaks. Translucent white backing currently uses `lyricBackgroundOpacity`. Wedges move above overlapping dynamic/fermata backgrounds. Exact clearance, dimensions, and background opacity are rendering choices for review. Native MuseScore hairpin import remains future work.
 
+### Pickup measures — confirmed (user, Manz *E'en So, Lord Jesus, Quickly Come*)
+
+An opening pickup (anacrusis) is kept as an ACN measure with only its actual length, so a cue of another part's pickup can be shown above it (the sopranos' “Peace”). It counts as measure 1, so the next measure is numbered 2, but **no measure number is displayed on the pickup**. Semantic flag: `pickup: true` on the first measure, which must be shorter than its meter. A system starting with the pickup is unnumbered.
+
 ### Breath marks — confirmed
 
 A breath mark is a **large black comma to the right of the capsule** after which the breath is indicated. It remains black in either note color mode. The semantic event flag `breathAfter: true` marks the sung event after which to breathe; it does not insert a timed rest or change the lyric's punctuation. A breath ends its capsule, even when the next note has the same pitch. Layout reserves horizontal room for the comma before the next capsule or barline, keeping it with the preceding capsule at system/page breaks. Current size (three times capsule height) and clearance (4 SVG units) are provisional rendering choices.
 
 The working Tallis score has a breath after “er,” in measure 13.
+
+**Parenthesized breaths (confirmed, user, Manz *E'en So, Lord Jesus, Quickly Come* mm. 3, 11, 31):** where the source marks a breath in parentheses, ACN shows the same comma enclosed in parentheses. Semantic value `breathAfter: "parenthesized"`. Its musical meaning is not defined by ACN; it reproduces the source marking. Otherwise it behaves like any breath: it ends the capsule, reserves room (now including both parentheses), and sounds as a breath in MIDI. The parentheses are aligned vertically with the comma (user; lowered once after review); their size (0.5 × the comma's font size) and exact offset are provisional.
 
 ### Rehearsal markers — confirmed
 

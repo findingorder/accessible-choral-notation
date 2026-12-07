@@ -23,8 +23,11 @@ export interface Lyric {
 export interface ScoreEvent {
   id: string;
   kind: 'note' | 'rest';
-  /** A breath after this sung event, without changing its musical duration. */
-  breathAfter?: boolean;
+  /**
+   * A breath after this sung event, without changing its musical duration.
+   * "parenthesized" draws the breath mark in parentheses, as marked in the source.
+   */
+  breathAfter?: boolean | 'parenthesized';
   /** A hold on this note or rest, displayed above its capsule. */
   fermata?: boolean;
   onset: Rational;
@@ -50,6 +53,11 @@ export interface ScoreMeasure {
   sourceNumber?: number;
   /** Earlier ACN measure copied when unfolding a repeat; does not change numbering. */
   repeatOf?: number;
+  /**
+   * An incomplete opening measure (anacrusis). It counts toward measure
+   * numbering, so the next measure is 2, but its own number is not displayed.
+   */
+  pickup?: boolean;
   duration: Rational;
   meter: { numerator: number; denominator: number };
   keySignature: number;

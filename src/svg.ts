@@ -21,9 +21,10 @@ function renderShape(s: Shape): string {
   return `<g${s.role ? ` data-role="${escapeXml(s.role)}"` : ''}${s.eventId ? ` data-event-id="${escapeXml(s.eventId)}"` : ''}>${body}</g>`;
 }
 
-export function renderSvg(page: PageScene, fontCss = ''): string {
+/** `printSize` sets the printed page size when the scene is laid out on a scaled page. */
+export function renderSvg(page: PageScene, fontCss = '', printSize: { width: number; height: number } = page): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${page.width / 96}in" height="${page.height / 96}in" viewBox="0 0 ${page.width} ${page.height}" role="img" aria-labelledby="title description">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${printSize.width / 96}in" height="${printSize.height / 96}in" viewBox="0 0 ${page.width} ${page.height}" role="img" aria-labelledby="title description">
   <title id="title">${escapeXml(page.title ?? 'Blank ACN tenor staffs')} ${page.pageNumber ? ` — page ${page.pageNumber}` : ''}</title>
   <desc id="description">${escapeXml(page.description ?? `Blank chromatic staffs from C3 to G+4, ${page.hasPitchIndex ? "with a pitch index on the first staff" : "without a pitch index"}, measure divisions, and starting measure numbers above each staff. C lines are black, E lines red, G+ lines blue; other pitch lines are gray.`)}</desc>
   ${fontCss ? `<style>${fontCss}</style>` : ''}

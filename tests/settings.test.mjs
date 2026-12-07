@@ -104,3 +104,21 @@ test('without --svg, rendering keeps only the PDF and removes that output base\'
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('scale lays music out on an enlarged page that prints at the real size', async () => {
+  const { parseLayout, musicPageLayout } = await import('../dist/settings.js');
+  const { renderSvg } = await import('../dist/svg.js');
+  const { layoutBlankPage } = await import('../dist/layout.js');
+  const p = parseLayout({ scale: 0.8, systems: 6, systemStep: 190 });
+  const page = musicPageLayout(p);
+  assert.equal(page.width, 1020);
+  assert.equal(page.height, 1320);
+  const unscaled = parseLayout({});
+  assert.equal(musicPageLayout(unscaled), unscaled, 'scale 1 leaves the page unchanged');
+  const svg = renderSvg(layoutBlankPage(page, 1), '', p);
+  assert.match(svg, /width="8.5in" height="11in" viewBox="0 0 1020 1320"/);
+  assert.throws(() => parseLayout({ systems: 6, systemStep: 190 }), /do not fit vertically/, 'unscaled, six staves do not fit');
+  assert.throws(() => parseLayout({ scale: 0 }), /positive/);
+  assert.throws(() => parseLayout({ scale: 3 }), /at most 2/);
+});
+
