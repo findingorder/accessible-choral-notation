@@ -240,3 +240,27 @@ This file records decisions already made so future work does not repeatedly reop
 **Later review (user):** Soloist staves are gray. The clef appears only on page 1. Key signatures are not drawn; accidentals replace them (approved from the assistant's recommendation). Page 1's three staves are spread apart, with extra bottom margin. Cued rests never connect to sung capsules (mm. 38, 41). Mm. 50–54 are labeled “Women”, not “Soloist”.
 
 **As the Dark Awaits the Dawn (user):** mm. 1–10 show only the Soprano/Alto line, with no ACN staves; the ACN index precedes m. 11. Implemented as the score-wide setting `openingCuesAlone`, so the choice of measures stays in `part.cues` and no measure-specific layout is needed.
+
+## D-039 — Leaps of a minor third split a word's lyric baseline
+
+**Decision:** A syllable exactly a minor third above its word's lowest syllable also takes its own height when it is reached by a leap of a minor third or more between neighboring syllables, rather than stepwise (user, Star Carol m. 6: "Beth-lee" on G3 rises above "hem," on E3). Syllables more than a minor third above the lowest still always split (D-033).
+
+**Consequence:** Tallis mm. 18–19 "for-ev-er" (A3–B3–C4, stepwise) keeps one baseline. A two-syllable word with a direct minor-third leap (e.g. A3–C4) now splits. The threshold remains provisional.
+
+## D-040 — White syllable dividers at four-beat groups; a slur through a tie replaces the tie arc
+
+**Decision:** From the user's Star Carol review: in m. 70, "Ma" (beats 1–4) and "ry!" (beats 5–8) on one D capsule are separated by a white vertical line. Common rule (user's choice): a same-pitch syllable of the same word that begins on a four-beat group boundary gets a white divider, like rest beat groups; other same-word syllable changes keep only their small gap. Every "Ma-ry" is slurred over the whole word; in m. 70 the slur runs through the tie into m. 71, and a slur ending on a tie's last note replaces the tie arc so one arc covers the word.
+
+**Consequence:** Star Carol mm. 67 and 70 get white dividers. The slurs are semantic score edits (`part.spans`); the tie is kept in the data. Tie arcs not ending where an enclosing slur ends are unchanged.
+
+**Later (user, Star Carol m. 6′):** "glo-ry," is slurred over the whole word, from the tied "glo" through "ry,". The tie-arc rule now covers a slur sharing either the tie's first or last note.
+
+## D-041 — Bass-clef cues, chord cues, clefs when they change, and a lead-in rest
+
+**Decision:** For Go Where I Send Thee (André Thomas, tenor), the user chose:
+- eighth-note ACN beats (4/4 and 2/2 = 8 dots, 4/2 = 16);
+- a traditional multi-measure rest for the tacet mm. 1–15, a full rest in m. 16, then the Bass on a small traditional stave (mm. 17–18);
+- a cue stave's clef is shown when it changes (first cue stave, then whenever the clef differs from the cue stave before);
+- the divided Sopranos and the Altos in mm. 59–60, singing the same rhythm together, as one Soprano & Alto stave of chords.
+
+**Consequence:** Cues may now be `clef: "bass"`, and cue events may carry `chord` pitches. The common renderer draws chords with one stem, stacked accidentals and a tie per held pitch. The clef rule leaves O Holy Night and As the Dark Awaits the Dawn unchanged (all cues there are treble). The full m. 16 is the new score-wide setting `cueLeadInRests` (default 0, so O Holy Night's confirmed 26-bar rest still runs up to its cue). A rendering fix came from this score: a dynamic moved off a measure number no longer lands on expression text placed beside it (m. 75 “sub. p” / “cresc.”). The Baritone Solo is not cued. Open questions are in the piece's `review.json`.

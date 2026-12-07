@@ -166,3 +166,28 @@ Shared divisi hairpins are merged by kind and musical endpoints as complete symb
 ### O Holy Night: soloist cue staves
 
 `acn-scores/Clydesdale - O Holy Night/output/o-holy-night-tenor.acn.json` (D-038) is transcribed from the three-page choir-score scan: 83 measures, eighth-note ACN beats, 4/4, 12/8 and 2/4 with key changes (C, A, C, D-flat). The tenor is the top note of the Tenor/Bass staff, matching the user's pencil circles. It introduces **cues**: the soloist's line in small traditional notation above the ACN staff in mm. 27–30, 34–36, 38–41 and 50–54. The user specified the opening (26-measure rest; cue over 27–30; tenor only over 31–33); the later cue ranges follow the same pattern and await review. `pdf-reading.json` holds the token reading; `review.json` lists the choices and open questions (whether mm. 50–54 is the soloist, cue extent, the fermata on a rest in m. 75). The scratch builder is not in the repository. Tests: `tests/cues.test.mjs`.
+
+### Third PDF transcription: Rutter *Gloria* (Tenor), movement I
+
+Created 2026-12-06 in `acn-scores/Rutter - Gloria/` from `Rutter - Gloria - Abridged - Original.pdf` (22-page scan; page 8 is upside down). `output/gloria-tenor.acn.json` covers movement I, printed measures 1–268 in 3/4, numbered as printed, with a quarter-note beat. It has 242 notes and covers rehearsal numbers 1–12. The layout companion uses monochrome lines and pitch-based notes. `pdf-reading.json` and `review.json` are at the piece folder root. The render has been visually checked.
+
+Choices made: in divided tenor passages the lower note is used, following the pencil arrows in the marked-up copy. The ALL VOICES unison (m193–200) is sung an octave below the printed treble line.
+
+Not done: the pasted abridged ending (movement II bars 32–42, then movement III from about bar 133, with the choral "Ah/Amen"). It waits on the user's answers about measure numbering and about which note of the three-note T.B. chords the tenor sings. See `review.json`.
+
+### Go Where I Send Thee (Thomas), tenor, with cues from four parts
+
+Created 2026-12-06 in `acn-scores/Thomas - Go Where I Send Thee/` from `Thomas - Go Where I Send Thee - Original.pdf`. The source is a 14-page octavo scan; the last page is upside down, and red pen marks the edits.
+
+- **Score:** `output/go-where-i-send-thee-tenor.acn.json`, 80 measures, 200 notes, E-flat 3 to G-flat 4. Meters: 4/4, then 2/2 from m. 13, then 4/2 from m. 41. ACN beat: eighth note (D-041).
+- **Layout:** the companion layout has the cover, `multiMeasureRests`, `cueLeadInRests: 1` and `beatSpacing: 15`. The result is the cover, six music pages and the back cover.
+- **Records:** `pdf-reading.json` holds the token reading; `review.json` holds the choices and open questions.
+- **Tacet:** mm. 1–15 are one multi-measure rest and m. 16 is a full rest bar.
+- **Cues:** Bass mm. 17–18 and 61–62 (bass clef), Alto mm. 21–22, Soprano mm. 23–24, and Soprano & Alto chords mm. 59–60.
+- **Builder:** a scratch builder produced the score; it is not in the repository.
+- **Open questions for the user:**
+  - The m. 13 Allegro is hidden inside the multi-measure rest.
+  - The printed m. 78 tenor rhythm overfills the bar.
+  - Expression text is drawn at the start of its bar, not at its onset.
+
+The work is on branch `go-where-i-send-thee`, created from `origin/main`. Local `main` had diverged (two older commits that `origin/main` supersedes), and `parenthesized-breaths` (with `scale` and parenthesized breaths) is not merged into this branch.

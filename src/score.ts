@@ -67,6 +67,8 @@ export interface CueEvent {
   onset: Rational;
   duration: Rational;
   pitch?: CuePitch;
+  /** Further pitches sounding with `pitch` as one chord (one stem, one lyric). */
+  chord?: CuePitch[];
   lyrics: Lyric[];
 }
 /** One measure of another part, aligned with the ACN measure of the same number. */
@@ -76,7 +78,8 @@ export interface CueMeasure { measure: number; keySignature: number; events: Cue
  * notation on a small stave above the ACN staff, to help with entrances.
  * Only the listed measures are shown; they are not sung by this part.
  */
-export interface Cue { name: string; clef: 'treble'; measures: CueMeasure[]; spans: ScoreSpan[] }
+export type CueClef = 'treble' | 'bass';
+export interface Cue { name: string; clef: CueClef; measures: CueMeasure[]; spans: ScoreSpan[] }
 const steps = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 } as const;
 export const cueMidi = (p: CuePitch): number => 12 * (p.octave + 1) + steps[p.step] + p.alter;
 export interface AcnScore {

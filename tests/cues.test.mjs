@@ -210,3 +210,74 @@ test('a page with three or fewer staves spreads them down the page with extra bo
   assert.ok(staffBottom > settings.height - settings.margin - 88, 'fills the page');
   if (last.length > 1) assert.ok(gaps(last)[0] < sparse[0] + 1e-6, 'the last page is not spread');
 });
+
+/** Vertical center of a cue path (notehead, accidental) in page units. */
+const centerY = shape => { const ys = shape.d.match(/-?\d+(?:\.\d+)?/g).map(Number).filter((_, i) => i % 2 === 1); return (Math.min(...ys) + Math.max(...ys)) / 2; };
+const centerX = shape => { const xs = shape.d.match(/-?\d+(?:\.\d+)?/g).map(Number).filter((_, i) => i % 2 === 0); return (Math.min(...xs) + Math.max(...xs)) / 2; };
+const staffLines = shapes => [...new Set(shapes.filter(s => s.role === 'cue-staff').map(s => s.y1))].sort((a, b) => a - b);
+
+test('a bass-clef cue places its notes by the bass staff and draws the bass clef', () => {
+  const s = scoreWithCue(2, [1]);
+  s.part.cues[0].clef = 'bass';
+  // G2 bottom line, D3 middle line, A3 top line, F2 the space below.
+  s.part.cues[0].measures[0].events = [['G', 2], ['D', 3], ['A', 3], ['F', 2]].map(([step, octave], b) => ({ id: `c-${b}`, kind: 'note',
+    onset: rational(b, 4), duration: rational(1, 4), pitch: { step, alter: 0, octave }, lyrics: [] }));
+  const shapes = all(layoutMusic(parseScore(s), settings, measureText));
+  const lines = staffLines(shapes), heads = shapes.filter(x => x.role === 'cue-note').sort((a, b) => centerX(a) - centerX(b)).map(centerY);
+  assert.ok(Math.abs(heads[0] - lines[4]) < 0.5 && Math.abs(heads[1] - lines[2]) < 0.5 && Math.abs(heads[2] - lines[0]) < 0.5);
+  assert.ok(Math.abs(heads[3] - (lines[4] + cueSpace / 2)) < 0.5, 'F2 hangs in the space below the staff');
+  assert.equal(shapes.filter(x => x.role === 'cue-clef').length, 1);
+  const treble = scoreWithCue(2, [1]);
+  assert.notEqual(all(layoutMusic(treble, settings, measureText)).find(x => x.role === 'cue-clef').d,
+    shapes.find(x => x.role === 'cue-clef').d, 'the bass clef glyph differs from the treble clef');
+  const bad = scoreWithCue(2, [1]); bad.part.cues[0].clef = 'alto';
+  assert.throws(() => parseScore(bad), /treble or bass clef/);
+});
+
+test('a cue chord shares one stem and lyric; accidentals stack in columns; ties join each held pitch', () => {
+  const chord = (id, onset, duration, pitches, lyric) => ({ id, kind: 'note', onset: rational(...onset), duration: rational(...duration),
+    pitch: pitches[0], ...(pitches.length > 1 ? { chord: pitches.slice(1) } : {}), lyrics: lyric ? [{ verse: 1, text: lyric, syllabic: 'single' }] : [] });
+  const E5 = { step: 'E', alter: -1, octave: 5 }, C5 = { step: 'C', alter: 0, octave: 5 }, F4 = { step: 'F', alter: 1, octave: 4 };
+  const s = scoreWithCue(2, [1], () => [chord('c1', [0], [1, 2], [E5, C5, F4], 'Se'), chord('c2', [1, 2], [1, 2], [E5, C5, F4])]);
+  s.part.cues[0].spans = [{ kind: 'tie', from: 'c1', to: 'c2' }];
+  const shapes = all(layoutMusic(parseScore(s), settings, measureText));
+  assert.equal(shapes.filter(x => x.role === 'cue-note').length, 6, 'three heads per chord');
+  assert.equal(shapes.filter(x => x.role === 'cue-stem').length, 2, 'one stem per chord');
+  assert.equal(shapes.filter(x => x.role === 'cue-lyric').length, 1);
+  assert.equal(shapes.filter(x => x.role === 'cue-tie').length, 3, 'a tie for each held pitch');
+  // E-flat and F-sharp are a ninth apart and share a column; only the first chord carries them.
+  const accidentals = shapes.filter(x => x.role === 'cue-accidental');
+  assert.equal(accidentals.length, 2);
+  const rights = accidentals.map(a => Math.max(...a.d.match(/-?\d+(?:\.\d+)?/g).map(Number).filter((_, i) => i % 2 === 0)));
+  assert.ok(Math.abs(rights[0] - rights[1]) < 0.8, 'far-apart accidentals share one column');
+  // A third apart, two accidentals move into separate columns.
+  const close = scoreWithCue(2, [1], () => [chord('c1', [0], [1], [{ step: 'D', alter: -1, octave: 5 }, { step: 'B', alter: -1, octave: 4 }])]);
+  const two = all(layoutMusic(parseScore(close), settings, measureText)).filter(x => x.role === 'cue-accidental')
+    .map(a => Math.max(...a.d.match(/-?\d+(?:\.\d+)?/g).map(Number).filter((_, i) => i % 2 === 0)));
+  assert.ok(Math.abs(two[0] - two[1]) > 2, 'accidentals a third apart use two columns');
+  const repeat = scoreWithCue(2, [1], () => [chord('c1', [0], [1], [C5, { step: 'C', alter: 1, octave: 5 }])]);
+  assert.throws(() => parseScore(repeat), /repeats a staff position/);
+  const loose = scoreWithCue(2, [1], () => [chord('c1', [0], [1, 2], [E5, C5]), chord('c2', [1, 2], [1, 2], [F4])]);
+  loose.part.cues[0].spans = [{ kind: 'tie', from: 'c1', to: 'c2' }];
+  assert.throws(() => parseScore(loose), /tie must connect/);
+});
+
+test('a cue stave shows its clef again only when its clef differs from the cue stave before it', () => {
+  const s = scoreWithCue(8, [1]);
+  const bass = events => ({ name: 'Bass', clef: 'bass', spans: [], measures: events });
+  s.part.cues.push(bass([{ measure: 3, keySignature: 0, events: defaultCue(3).map(e => ({ ...e, id: `b${e.id}`, pitch: { ...e.pitch, octave: 3 } })) }]));
+  s.part.cues.push({ name: 'Women', clef: 'treble', spans: [], measures: [5, 7].map(m => ({ measure: m, keySignature: 0, events: defaultCue(m).map(e => ({ ...e, id: `w${e.id}` })) })) });
+  const shapes = all(layoutMusic(parseScore(s), settings, measureText));
+  // Soloist (treble, clef), Bass (bass, clef), Women (treble, clef), Women again (same clef, none).
+  assert.equal(shapes.filter(x => x.role === 'cue-clef').length, 3);
+});
+
+test('cueLeadInRests keeps the rests just before a cue in full, outside the multi-measure rest', () => {
+  const p = layout => parseLayout({ multiMeasureRests: true, ...layout });
+  const draw = layout => all(layoutMusic(scoreWithCue(8, [8]), p(layout), measureText));
+  assert.deepEqual(draw({}).filter(s => s.role === 'multi-rest-count').map(s => s.text), ['7'], 'by default the rests run up to the cue');
+  const kept = draw({ cueLeadInRests: 1 });
+  assert.deepEqual(kept.filter(s => s.role === 'multi-rest-count').map(s => s.text), ['6']);
+  assert.equal(kept.filter(s => /^rest-dot/.test(s.role ?? '') && s.eventId === 't7').length, 4, 'the lead-in measure shows every rest dot');
+  assert.throws(() => parseLayout({ cueLeadInRests: -1 }), /whole number/);
+});

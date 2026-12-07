@@ -65,6 +65,8 @@ export const defaultLayout = {
   multiMeasureRests: false,
   /** Print opening rest measures that cue another part as that part alone, without ACN staves. */
   openingCuesAlone: false,
+  /** Show this many whole-measure rests just before a cued measure in full (every rest dot), never condensed or merged into a multi-measure rest. */
+  cueLeadInRests: 0,
   dotRadius: 3.8, capsuleHeight: 14, capsuleEndPadding: 10, beatSpacing: 18, wordDividerPadding: 4,
   sansSerifFont: 'Roboto, sans-serif',
   serifFont: 'Times New Roman, Times, serif',
@@ -80,9 +82,9 @@ export function parseLayout(value: unknown, defaults: LayoutSettings = defaultLa
   for (const [key, item] of Object.entries(value)) {
     if (!Object.hasOwn(defaultLayout, key)) throw new Error(`Unknown layout setting: ${key}`);
     const field = key as keyof LayoutSettings;
-    if (key === 'musicMeasuresBelowFit') {
+    if (key === 'musicMeasuresBelowFit' || key === 'cueLeadInRests') {
       if (typeof item !== 'number' || !Number.isSafeInteger(item) || item < 0) {
-        throw new Error('Layout setting musicMeasuresBelowFit must be a whole number, 0 or more.');
+        throw new Error(`Layout setting ${key} must be a whole number, 0 or more.`);
       }
     } else if (typeof defaultLayout[field] === 'number') {
       if (typeof item !== 'number' || !Number.isFinite(item) || item <= 0) {
