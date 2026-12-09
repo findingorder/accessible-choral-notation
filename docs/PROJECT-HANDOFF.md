@@ -221,7 +221,7 @@ Not done: the pasted abridged ending (movement II bars 32–42, then movement II
 
 Created 2026-12-06 in `acn-scores/Thomas - Go Where I Send Thee/` from `Thomas - Go Where I Send Thee - Original.pdf`. The source is a 14-page octavo scan; the last page is upside down, and red pen marks the edits.
 
-- **Score:** `output/go-where-i-send-thee-tenor.acn.json`, 80 measures, 200 notes, E-flat 3 to G-flat 4. Meters: 4/4, then 2/2 from m. 13, then 4/2 from m. 41. ACN beat: eighth note (D-060).
+- **Score:** `output/go-where-i-send-thee-tenor.acn.json`, 80 measures, 200 notes, E-flat 3 to G-flat 4. Meters: 4/4, then 2/2 from m. 13, then 4/2 from m. 41. ACN beat: quarter note (D-062; eighth note before, D-060).
 - **Layout:** the companion layout has the cover, `multiMeasureRests`, `cueLeadInRests: 1` and `beatSpacing: 15`. The result is the cover, six music pages and the back cover.
 - **Records:** `pdf-reading.json` holds the token reading; `review.json` holds the choices and open questions.
 - **Tacet:** mm. 1–15 are one multi-measure rest and m. 16 is a full rest bar.

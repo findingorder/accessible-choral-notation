@@ -74,6 +74,8 @@ export const defaultLayout = {
   /** Show this many whole-measure rests just before a cued measure in full (every rest dot), never condensed or merged into a multi-measure rest. */
   cueLeadInRests: 0,
   dotRadius: 3.8, capsuleHeight: 14, capsuleEndPadding: 10, beatSpacing: 18, wordDividerPadding: 4,
+  /** Smallest gap between neighboring beat dots, edge to edge; it bounds how narrow a many-beat measure can be. */
+  dotGap: 6,
   sansSerifFont: 'Roboto, sans-serif',
   serifFont: 'Times New Roman, Times, serif',
   cover: defaultCover,

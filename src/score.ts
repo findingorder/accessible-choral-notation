@@ -32,6 +32,12 @@ export interface ScoreEvent {
   fermata?: boolean;
   /** An accent (>) on this sung note, displayed above its first dot. */
   accent?: boolean;
+  /** A staccato on this sung note: a small dot above its capsule, centered over its dots. */
+  staccato?: boolean;
+  /** A tenuto on this sung note: a short horizontal line above its capsule, centered over its dots. */
+  tenuto?: boolean;
+  /** A fall: the voice slides down off this sung note, drawn as a wavy line descending beneath its capsule. */
+  fall?: boolean;
   onset: Rational;
   duration: Rational;
   pitch?: { midi: number; name: string; octave: number };

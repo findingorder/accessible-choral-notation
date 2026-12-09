@@ -254,10 +254,23 @@ test('word boundaries and syllable gaps are different and do not add beats', () 
   assert.equal(acrossBar.filter(s => s.role?.startsWith('capsule')).length, 1, 'capsule stays connected across the barline');
 });
 
-test('half dots face across pitch changes; unpaired final half faces right and lone half faces up', () => {
+test('half dots face across pitch changes; a note crossing a beat splits there, so every half dot mates within its beat', () => {
   const s = small([[[0.5, 60], [0.5, 62], [3, 64]], [[2.5, 60], [1, 62], [0.5, 64]]]);
   const all = shapes(draw(s));
-  assert.deepEqual(all.filter(s => s.role?.includes('-half-')).map(s => s.role), ['sung-half-right', 'sung-half-left', 'sung-half-right', 'sung-half-up']);
+  const halves = all.filter(s => s.role?.includes('-half-'));
+  // m2: the quarter starting on beat 2½ is two half dots, mating with the
+  // halves on either side (formerly one full dot, leaving both neighbors unpaired).
+  assert.deepEqual(halves.map(s => s.role), ['sung-half-right', 'sung-half-left', 'sung-half-right', 'sung-half-left', 'sung-half-right', 'sung-half-left']);
+  assert.deepEqual(halves.slice(3, 5).map(s => s.eventId), ['m2e2', 'm2e2']);
+});
+
+test('eighth, syncopated quarter, eighths: each half dot has a mate in its beat (Go Where I Send Thee m. 19 "One for the lit-tle bit-ty")', () => {
+  const s = small([[[0.5, 60, 'One'], [1, 62, 'for'], [0.5, 60, 'the'], [0.5, 62, 'lit'], [0.5, 60, 'tle'], [0.5, 62, 'bit'], [0.5, 60, 'ty']]]);
+  const all = shapes(draw(s));
+  assert.equal(all.filter(x => x.role === 'sung-dot').length, 0, 'no full dots');
+  const halves = all.filter(x => x.role?.startsWith('sung-half-'));
+  assert.deepEqual(halves.map(x => `${x.eventId}:${x.role.slice(10)}`),
+    ['m1e1:right', 'm1e2:left', 'm1e2:right', 'm1e3:left', 'm1e4:right', 'm1e5:left', 'm1e6:right', 'm1e7:left']);
 });
 
 test('rest dividers follow the measure midpoint, including partial-measure rests', () => {
@@ -640,7 +653,7 @@ test('a pickup measure counts toward numbering but shows no measure number', () 
   assert.throws(() => draw(s), /pickup/, 'a pickup must be shorter than its meter');
 });
 
-test('fermatas center over the containing capsule and follow its marked system segment', () => {
+test('fermatas center over the held note within its capsule and follow its marked system segment', () => {
   const s = small([[[2, 60, 'hold'], [2, 60]], [[4, 60, 'on']]]);
   const held = s.part.measures[0].events[1];
   held.fermata = true;
@@ -659,7 +672,12 @@ test('fermatas center over the containing capsule and follow its marked system s
       const inset = Math.max(p.capsuleHeight / 2, p.dotRadius + p.capsuleEndPadding);
       const left = notes[0].x - inset;
       const right = musicMeasuresPerSystem === 1 ? p.width - p.margin : notes.at(-1).x + inset;
-      assert.ok(Math.abs(dot.x - (left + right) / 2) < 1e-8, 'centers over full capsule, not just held event');
+      // The held note ends the capsule's first measure ("hold" + held) when it
+      // continues across the barline; it centers over its own stretch.
+      const heldDots = notes.filter(shape => shape.eventId === held.id);
+      const heldLeft = heldDots[0].x - inset, heldRight = musicMeasuresPerSystem === 1 ? right : heldDots.at(-1).x + inset;
+      assert.ok(Math.abs(dot.x - (heldLeft + heldRight) / 2) < 1e-8, 'centers over the held note, not the whole capsule (Go Where I Send Thee m. 79)');
+      if (musicMeasuresPerSystem === 2) assert.ok(dot.x < (left + right) / 2);
       assert.ok(dot.y + dot.ry < notes[0].y - p.capsuleHeight / 2, 'symbol clears capsule');
       assert.ok(!pages[1]?.shapes.some(shape => shape.role === 'fermata-dot'), 'does not repeat on unmarked continuation');
       assert.ok(renderSvg(pages[0]).includes('data-role="fermata-arch"'));
@@ -1575,6 +1593,35 @@ test('an accent draws ">" just above its note\'s capsule, over its first dot, be
   assert.throws(() => draw(s), /accent must be a boolean/);
 });
 
+test('a staccato draws a small dot just above its note\'s capsule, centered over its dots, under any accent and below a dynamic (Go Where I Send Thee m. 35)', () => {
+  const s = small([[[2, 60, 'the'], [2, 62, 'door']], [[4, 62, 'a']]]);
+  s.part.measures[0].events[0].staccato = true;
+  s.part.measures[0].events[1].staccato = true;
+  s.part.measures[0].events[1].accent = true;
+  s.part.measures[0].directions = [{ kind: 'dynamic', onset: rational(0), text: 'f' }];
+  const plain = structuredClone(s);
+  for (const e of plain.part.measures[0].events) { delete e.staccato; delete e.accent; }
+  const all = shapes(draw(s)), before = shapes(draw(plain));
+  const marks = all.filter(x => x.role === 'staccato');
+  assert.equal(marks.length, 2);
+  for (const [i, mark] of marks.entries()) {
+    const id = s.part.measures[0].events[i].id;
+    const dots = all.filter(x => isDot(x) && x.eventId === id), dot = dots[0];
+    assert.equal(dots.length, 2);
+    assert.ok(Math.abs(mark.x - (dots[0].x + dots[1].x) / 2) < 1e-6, 'centered halfway between the note\'s two dots');
+    assert.ok(mark.rx < settings.dotRadius, 'smaller than a sung dot');
+    const capsuleTop = dot.y - settings.capsuleHeight / 2;
+    assert.ok(mark.y + mark.rx < capsuleTop && mark.y > capsuleTop - 10, 'just above the capsule');
+  }
+  const numbers = d => d.match(/-?\d+(?:\.\d+)?/g).map(Number);
+  const accent = all.find(x => x.role === 'accent');
+  assert.ok(Math.max(...numbers(accent.d).filter((_, k) => k % 2 === 1)) < marks[1].y - marks[1].rx, 'an accent on the same note sits above the staccato');
+  const fY = shapes => shapes.find(x => x.role === 'dynamic').y;
+  assert.ok(fY(all) < fY(before) - 4, 'the dynamic on a staccato note moves up above the dot');
+  s.part.measures[1].events[0].staccato = 'yes';
+  assert.throws(() => draw(s), /staccato must be a boolean/);
+});
+
 test('a same-pitch syllable of one word starting a new four-beat group gets a white divider (Star Carol mm. 67, 70 "Ma-ry")', () => {
   const eight = events => { const s = small([events]); Object.assign(s.part.measures[0], { meter: { numerator: 8, denominator: 4 }, duration: rational(2) }); return s; };
   const dividers = s => shapes(draw(s)).filter(x => x.role === 'syllable-divider');
@@ -1606,4 +1653,81 @@ test('expression text stays clear of a dynamic that moved off the measure number
   const box = t => { const w = measureText(t.text, t.size, t.fontFamily, t.bold ? 700 : 400), left = t.anchor === 'start' ? t.x : t.x - w / 2; return { left, right: left + w, top: t.y - t.size / 2, bottom: t.y + t.size / 2 }; };
   const dynamic = box(all.find(x => x.role === 'dynamic')), text = box(all.find(x => x.role === 'expression'));
   assert.ok(!(text.left < dynamic.right && text.right > dynamic.left && text.top < dynamic.bottom && text.bottom > dynamic.top), 'cresc. does not overlap sub. p');
+});
+
+test('a dynamic\'s modifier word rises with its letters above an arc ending beneath it (Go Where I Send Thee m. 75 "sub. p" after the m. 74 slur)', () => {
+  const s = small([[[2, 62, 'Born'], [2, 64, 'Born']], [[4, 60, 'Born']]]);
+  s.part.spans = [{ kind: 'slur', from: 'm1e1', to: 'm1e2' }];
+  s.part.measures[1].directions = [{ kind: 'dynamic', onset: rational(0), text: 'sub. p' }];
+  const all = shapes(draw(s, { ...settings, measureStartPadding: 6, measureEndPadding: 6, capsuleEndPadding: 7, beatSpacing: 11 }));
+  const letters = all.find(x => x.role === 'dynamic'), word = all.find(x => x.role === 'dynamic-modifier');
+  const backing = all.find(x => x.role === 'dynamic-modifier-background'), slur = all.find(x => x.role === 'slur');
+  assert.equal(word.y, letters.y, 'the word stays level with its letters');
+  const points = slur.d.match(/-?\d+(?:\.\d+)?/g).map(Number);
+  const coords = []; for (let i = 0; i + 1 < points.length; i += 2) coords.push([points[i], points[i + 1]]);
+  const end = coords.reduce((a, b) => b[0] > a[0] ? b : a);
+  assert.ok(end[0] > backing.x, 'the word reaches back over the arc\'s end');
+  assert.ok(backing.y + backing.height <= end[1], 'and sits above it');
+});
+
+test('a sung note held across a four-beat group gets a white divider there, except in compound meters (Go Where I Send Thee mm. 42, 50 "door!")', () => {
+  const eight = (numerator, denominator) => { const s = small([[[8, 62, 'door']]]); Object.assign(s.part.measures[0], { meter: { numerator, denominator }, duration: rational(2) }); return s; };
+  const all = shapes(draw(eight(8, 4)));
+  const dividers = all.filter(x => x.role === 'sustain-divider');
+  assert.equal(dividers.length, 1);
+  const dots = all.filter(x => isDot(x) && x.eventId === 'm1e1').sort((a, b) => a.x - b.x);
+  assert.equal(dots.length, 8);
+  assert.ok(Math.abs(dividers[0].x1 - (dots[3].x + dots[4].x) / 2) < 1e-6, 'between the fourth and fifth dots');
+  assert.equal(dividers[0].color, '#ffffff');
+  const compound = small([[[6, 62, 'door']]]);
+  Object.assign(compound.part.measures[0], { meter: { numerator: 12, denominator: 8 }, duration: rational(3, 2) });
+  compound.transcription.beatUnit = rational(1, 8);
+  assert.equal(shapes(draw(compound)).filter(x => x.role === 'sustain-divider').length, 0, '12/8 groups its beats in threes: no four-beat dividers');
+});
+
+test('a tenuto draws a short line just above its note\'s capsule, centered over its dots, over any staccato and below a dynamic (Go Where I Send Thee m. 48 "don\'t")', () => {
+  const s = small([[[2, 60, 'Why'], [2, 62, 'don\'t']], [[4, 62, 'a']]]);
+  s.part.measures[0].events[1].tenuto = true;
+  s.part.measures[0].directions = [{ kind: 'dynamic', onset: rational(1, 2), text: 'f' }];
+  const plain = structuredClone(s);
+  delete plain.part.measures[0].events[1].tenuto;
+  const all = shapes(draw(s)), before = shapes(draw(plain));
+  const mark = all.find(x => x.role === 'tenuto');
+  const dots = all.filter(x => isDot(x) && x.eventId === 'm1e2');
+  assert.equal(dots.length, 2);
+  assert.ok(Math.abs(mark.x + mark.width / 2 - (dots[0].x + dots[1].x) / 2) < 1e-6, 'centered over the note\'s dots');
+  assert.ok(mark.width > mark.height * 4, 'a horizontal line');
+  const capsuleTop = dots[0].y - settings.capsuleHeight / 2;
+  assert.ok(mark.y + mark.height < capsuleTop && mark.y > capsuleTop - 9, 'just above the capsule');
+  const dotted = structuredClone(plain); dotted.part.measures[0].events[1].staccato = true;
+  const staccato = shapes(draw(dotted)).find(x => x.role === 'staccato');
+  assert.ok(Math.abs(mark.y + mark.height / 2 - staccato.y) < 1e-6, 'centered as high as a staccato dot');
+  const fY = shapes => shapes.find(x => x.role === 'dynamic').y;
+  assert.ok(fY(all) < fY(before) - 4, 'the dynamic rises above the tenuto');
+  s.part.measures[0].events[1].staccato = true;
+  const both = shapes(draw(s));
+  assert.ok(both.find(x => x.role === 'tenuto').y + 1.8 < both.find(x => x.role === 'staccato').y - both.find(x => x.role === 'staccato').rx, 'a tenuto sits above a staccato dot');
+  s.part.measures[1].events[0].tenuto = 'yes';
+  assert.throws(() => draw(s), /tenuto must be a boolean/);
+});
+
+test('a fall draws a wavy line descending beneath its capsule across the note, and its lyric moves down to clear it (Go Where I Send Thee m. 51 "I")', () => {
+  const s = small([[[3, 62, 'I'], [1, 60, 'shall']]]);
+  s.part.measures[0].events[0].fall = true;
+  const plain = structuredClone(s); delete plain.part.measures[0].events[0].fall;
+  const all = shapes(draw(s)), before = shapes(draw(plain));
+  const fall = all.find(x => x.role === 'fall');
+  const dots = all.filter(x => isDot(x) && x.eventId === 'm1e1').sort((a, b) => a.x - b.x);
+  const points = fall.d.match(/-?\d+(?:\.\d+)?/g).map(Number);
+  const xs = points.filter((_, i) => i % 2 === 0), ys = points.filter((_, i) => i % 2 === 1);
+  assert.ok(Math.min(...xs) <= dots[0].x && Math.max(...xs) >= dots.at(-1).x, 'spans the note from its first dot to its last');
+  const capsuleBottom = dots[0].y + settings.capsuleHeight / 2;
+  assert.ok(Math.min(...ys) > capsuleBottom, 'beneath the capsule');
+  const leftY = ys[xs.indexOf(Math.min(...xs))], rightY = ys[xs.indexOf(Math.max(...xs))];
+  assert.ok(rightY > leftY + 8, 'descending');
+  const lyric = shapes => shapes.find(x => x.role === 'lyric' && x.text === 'I');
+  assert.ok(lyric(all).y > lyric(before).y, 'the lyric moves down');
+  assert.ok(lyric(all).y - settings.lyricSize / 2 > Math.max(...ys), 'and clears the wavy line');
+  s.part.measures[0].events[1].fall = 'yes';
+  assert.throws(() => draw(s), /fall must be a boolean/);
 });

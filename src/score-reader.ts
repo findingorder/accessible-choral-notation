@@ -39,6 +39,9 @@ export function parseScore(value: unknown): AcnScore {
       requireValue(e.breathAfter === undefined || (e.kind === 'note' && (typeof e.breathAfter === 'boolean' || e.breathAfter === 'parenthesized')), `event ${e.id}: breathAfter must be a boolean or "parenthesized" on a sung note`);
       requireValue(e.fermata === undefined || typeof e.fermata === 'boolean', `event ${e.id}: fermata must be a boolean`);
       requireValue(e.accent === undefined || (e.kind === 'note' && typeof e.accent === 'boolean'), `event ${e.id}: accent must be a boolean on a sung note`);
+      requireValue(e.staccato === undefined || (e.kind === 'note' && typeof e.staccato === 'boolean'), `event ${e.id}: staccato must be a boolean on a sung note`);
+      requireValue(e.tenuto === undefined || (e.kind === 'note' && typeof e.tenuto === 'boolean'), `event ${e.id}: tenuto must be a boolean on a sung note`);
+      requireValue(e.fall === undefined || (e.kind === 'note' && typeof e.fall === 'boolean'), `event ${e.id}: fall must be a boolean on a sung note`);
       fraction(e.onset, `event ${e.id} onset`);
       fraction(e.duration, `event ${e.id} duration`, true);
       requireValue(equalTime(e.onset, cursor), `event ${e.id} overlaps or leaves a gap`);

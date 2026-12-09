@@ -35,6 +35,7 @@
   "dotRadius": 3.8,
   "capsuleHeight": 14,
   "beatSpacing": 18,
+  "dotGap": 6,
   "capsuleEndPadding": 10,
   "measureStartPadding": 12,
   "musicMeasuresPerSystem": "auto",

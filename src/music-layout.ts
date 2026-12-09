@@ -59,6 +59,29 @@ const multiRestMinimum = 3;
 const compactRestStaffScale = 0.5;
 /** Accent (>) size and its gap above the capsule; provisional (Rutter Gloria m. 219). */
 const accentWidth = 9, accentHeight = 6, accentGap = 3;
+/** Staccato dot radius and the room it takes above a capsule (provisional). */
+const staccatoRadius = 2.5, staccatoGap = 4.5, staccatoRoom = staccatoGap + 2 * staccatoRadius;
+/** Tenuto line length and thickness (provisional, a little larger than print). */
+const tenutoLength = 12, tenutoThickness = 1.8;
+/** A tenuto's center sits as high above the capsule as a staccato dot's center (user, Go Where I Send Thee m. 48). */
+const tenutoCenter = staccatoGap + staccatoRadius, tenutoRoom = tenutoCenter + tenutoThickness / 2;
+/** A fall's wavy line: gap below the capsule, total descent, wave amplitude, stroke (provisional). */
+const fallGap = 2, fallDrop = 14, fallAmplitude = 1.8, fallStroke = 1.3;
+/** Room a fall takes below its capsule, which its lyric clears by 3 units. */
+const fallRoom = fallGap + fallDrop + fallAmplitude + fallStroke + 3;
+/** A filled wavy ribbon from (x0, y0) to (x1, y1): the traditional fall squiggle. */
+function wavyLine(x0: number, y0: number, x1: number, y1: number, amplitude: number, stroke: number): string {
+  const length = Math.hypot(x1 - x0, y1 - y0), waves = Math.max(2, Math.round(length / 9));
+  const ux = (x1 - x0) / length, uy = (y1 - y0) / length, nx = -uy, ny = ux, steps = waves * 12;
+  const edge = (offset: number): string[] => Array.from({ length: steps + 1 }, (_, i) => {
+    const t = i / steps, w = amplitude * Math.sin(t * waves * 2 * Math.PI) + offset;
+    return `${(x0 + ux * length * t + nx * w).toFixed(2)} ${(y0 + uy * length * t + ny * w).toFixed(2)}`;
+  });
+  const upper = edge(-stroke / 2), lower = edge(stroke / 2).reverse();
+  return `M ${upper[0]} L ${[...upper.slice(1), ...lower].join(' L ')} Z`;
+}
+/** Height that a note's articulations (staccato, tenuto, then accent, upward) add above its capsule. */
+const articulationHeight = (e: ScoreEvent): number => (e.staccato ? staccatoRoom : 0) + (e.tenuto ? tenutoRoom : 0) + (e.accent ? accentGap + accentHeight : 0);
 /** Clear horizontal space between adjoining paired hairpins. */
 const hairpinPairGap = 10;
 /** The 12-unit hairpin backing may overlap an arc this much; the wedge (at most ±4) still clears it. */
@@ -318,7 +341,7 @@ export function layoutMusic(input: AcnScore, p: LayoutSettings, measureText: Mea
   const lyricOwners = new Map<string, number>();
   plans.forEach((plan, i) => plan.lyrics.forEach(span => { if (!lyricOwners.has(lyricKey(span.first))) lyricOwners.set(lyricKey(span.first), i); }));
   const ownedLyrics = plans.map((plan, i) => new Set(plan.lyrics.filter(span => lyricOwners.get(lyricKey(span.first)) === i).map(span => span.first.event.id)));
-  const musical = (shape: Shape): boolean => !!shape.role && /^(capsule|sung-|rest-|word-divider|syllable-divider|breath-(mark|paren)|fermata-|accent|slur$|tie$|lyric|dynamic|hairpin|crescendo$|diminuendo$|tempo$|expression$|rehearsal(-box)?$)/.test(shape.role);
+  const musical = (shape: Shape): boolean => !!shape.role && /^(capsule|sung-|rest-|word-divider|syllable-divider|sustain-divider|breath-(mark|paren)|fermata-|accent|staccato|tenuto|fall$|slur$|tie$|lyric|dynamic|hairpin|crescendo$|diminuendo$|tempo$|expression$|rehearsal(-box)?$)/.test(shape.role);
   for (const [pageIndex, page] of primary.entries()) {
     let all = rendered.flatMap((pages, voice) => pages[pageIndex].shapes.filter(shape =>
       (voice === 0 || musical(shape)) && (!shape.role?.startsWith('lyric') || !shape.eventId || ownedLyrics[voice].has(shape.eventId))));
@@ -478,9 +501,17 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     m.events = source.events.map(event => {
       const duration = beats(event.duration), onset = beats(event.onset);
       if (!Number.isInteger(duration * 2) || !Number.isInteger(onset * 2)) throw new Error(`Event ${event.id}: only whole and half ACN beats can currently be rendered. Choose a smaller beat unit when importing.`);
+      // Dots follow the beats: a note is split where it crosses a beat, so a
+      // part of a beat is a half dot and a whole beat a full dot. A note
+      // starting on a half beat therefore begins with a half dot that mates
+      // with the half dot before it (user, Go Where I Send Thee m. 19: the
+      // quarter "for" after the eighth "One" is two half dots facing out).
       const dots: Dot[] = [];
-      for (let n = 0; n < Math.floor(duration); n++) dots.push({ beat: onset + n, half: false, x: 0 });
-      if (duration % 1) dots.push({ beat: onset + Math.floor(duration), half: true, x: 0 });
+      for (let t = onset, end = onset + duration; t < end - 1e-9;) {
+        const next = Math.min(end, Math.floor(t + 1e-9) + 1);
+        dots.push({ beat: t, half: next - t < 1 - 1e-9, x: 0 });
+        t = next;
+      }
       const e: EventLayout = { event, measure: m, pitch: event.pitch?.midi ?? 0, group: 0, gap: 0, width: 0, trailingSpace: 0, x: 0, dots };
       if (condensedRest(source, index)) { e.condensed = duration; dots.splice(1); }
       if (multiRests.has(source)) { e.condensed = duration; e.multiRest = multiRests.get(source); dots.splice(1); }
@@ -561,7 +592,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       // internal word divider; the hyphen itself needs only its text space.
       e.gap = ['middle', 'end'].includes(lyric.syllabic) || e.measure === previous.measure ? 2 * p.wordDividerPadding : 0;
     }
-    const rhythmicWidth = Math.max(beats(e.event.duration) * p.beatSpacing, e.dots.length * (p.dotRadius * 2 + 6));
+    const rhythmicWidth = Math.max(beats(e.event.duration) * p.beatSpacing, e.dots.length * (p.dotRadius * 2 + p.dotGap));
     e.width = Math.max(rhythmicWidth, lyric ? measureText(lyric.text, p.lyricSize, p.sansSerifFont, p.lyricFontWeight) + 12 : 0);
   }
   // A hyphen between adjacent syllables, with equal clearance on each side.
@@ -607,7 +638,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       // within a word stay as compact as those between words.
       const sameWord = ['middle', 'end'].includes(next.event.lyrics[0].syllabic);
       const separator = sameWord ? hyphenSpace : 12;
-      const rhythmicWidth = Math.max(beats(e.event.duration) * p.beatSpacing, e.dots.length * (p.dotRadius * 2 + 6));
+      const rhythmicWidth = Math.max(beats(e.event.duration) * p.beatSpacing, e.dots.length * (p.dotRadius * 2 + p.dotGap));
       e.width = Math.max(rhythmicWidth, lyricRight(e) + lyricInset(next) + separator - next.gap);
       continue;
     }
@@ -641,7 +672,8 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       if (!dot.half || dot.edge) continue;
       const nextEvent = flat[i + 1];
       const next = e.dots[j + 1] ?? (!barriers[i + 1] ? nextEvent?.dots[0] : undefined);
-      if (next?.half) { dot.edge = 'right'; next.edge = 'left'; }
+      // Two half dots of one beat face each other.
+      if (next?.half && Math.floor(next.beat + 1e-9) === Math.floor(dot.beat + 1e-9)) { dot.edge = 'right'; next.edge = 'left'; }
       else {
         const g = groups[e.group], atStart = g[0] === e && j === 0, atEnd = g.at(-1) === e && j === e.dots.length - 1;
         dot.edge = atStart && atEnd ? 'up' : atStart ? 'left' : atEnd ? 'right' : 'up';
@@ -657,8 +689,10 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   }
   // Start below each capsule with the default one-pitch-space clearance,
   // then align sustained syllables and the syllables of each word.
+  // A fall beneath the capsule pushes its lyric down below the wavy line
+  // (user, Go Where I Send Thee m. 51 "I").
   const lyricPosition = (e: EventLayout, gap = p.lyricGap): number =>
-    (68 - e.pitch) * p.semitoneStep + p.capsuleHeight / 2 + gap + p.lyricSize / 2;
+    (68 - e.pitch) * p.semitoneStep + p.capsuleHeight / 2 + (e.event.fall ? Math.max(gap, fallRoom) : gap) + p.lyricSize / 2;
   // Keep every syllable of a word (and its hyphens/extensions) on one baseline.
   // Store this per lyric so lowering a word need not lower unrelated neighbors.
   const words: LyricSpan[][] = [];
@@ -978,7 +1012,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       if (twoDots) {
         const textSpace = last.event.lyrics.length && first.event.lyrics.length
           ? lyricRight(last) + lyricInset(first) + (sameWord ? hyphenSpace : 12) : 0;
-        const spacing = Math.max(p.beatSpacing + first.gap, 2 * p.dotRadius + 6, textSpace);
+        const spacing = Math.max(p.beatSpacing + first.gap, 2 * p.dotRadius + p.dotGap, textSpace);
         const shift = Math.max(0, (first.dots[0].x - last.dots[0].x - spacing) / 2);
         last.x += shift; last.dots[0].x += shift;
         first.x -= shift; first.dots[0].x -= shift;
@@ -1108,8 +1142,12 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
         // Center on the actual capsule segment, including continued ends.
         // A filled arch avoids dependence on music-font glyph availability.
         // A held rest inside a sung capsule centers over its own dots.
+        // A held note sharing its capsule with earlier or later notes centers
+        // over its own stretch of the capsule (Go Where I Send Thee m. 79).
         const overRest = held.event.kind === 'rest' && events.some(e => e.event.kind === 'note');
-        const x = overRest ? (held.dots[0].x + held.dots.at(-1)!.x) / 2 : (left + right) / 2, radius = p.capsuleHeight;
+        const heldLeft = held === events[0] ? left : held.dots[0].x - capsuleInset;
+        const heldRight = held === events.at(-1) ? right : held.dots.at(-1)!.x + capsuleInset;
+        const x = overRest ? (held.dots[0].x + held.dots.at(-1)!.x) / 2 : (heldLeft + heldRight) / 2, radius = p.capsuleHeight;
         const bottom = y(first) - p.capsuleHeight / 2 - 7;
         const target = shapes(system), eventId = held.event.id;
         target.push({ kind: 'rect', x: x - radius - 2, y: bottom - radius - 2,
@@ -1141,9 +1179,36 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     for (const dot of e.multiRest ? [] : e.dots) target.push(dot.half ?
       { kind: 'path', d: halfDot(dot.x, y(e), p.dotRadius, dot.edge!), fill, role: `${e.event.kind === 'note' ? 'sung' : 'rest'}-half-${dot.edge}`, eventId: e.event.id } :
       circle(dot.x, y(e), p.dotRadius, fill, e.event.kind === 'note' ? 'sung-dot' : 'rest-dot', e.event.id));
-    // An accent: a traditional ">" just above the capsule, over the note's first dot.
+    // A staccato: a small dot just above the capsule, centered over the
+    // note's dots, halfway between the two dots of a two-dot note (user, Go
+    // Where I Send Thee m. 35 "the door").
+    if (e.event.staccato) {
+      const cx = (e.dots[0].x + e.dots.at(-1)!.x) / 2, cy = y(e) - p.capsuleHeight / 2 - staccatoGap - staccatoRadius;
+      target.push(circle(cx, cy, staccatoRadius + 1.5, '#ffffff', 'staccato-background', e.event.id));
+      target.push(circle(cx, cy, staccatoRadius, '#000000', 'staccato', e.event.id));
+    }
+    // A fall: a wavy line descending beneath the capsule across the note's
+    // full duration, from its first dot to its last (user, Go Where I Send
+    // Thee m. 51 "I").
+    if (e.event.fall) {
+      const top = y(e) + p.capsuleHeight / 2 + fallGap + fallAmplitude;
+      const x0 = e.dots[0].x - p.dotRadius, x1 = e.dots.at(-1)!.x + p.dotRadius;
+      target.push({ kind: 'path', d: wavyLine(x0, top, x1, top + fallDrop, fallAmplitude, fallStroke), fill: '#000000', role: 'fall', eventId: e.event.id });
+    }
+    // A tenuto: a short line just above the capsule (above any staccato
+    // dot), centered over the note's dots (user, Go Where I Send Thee m. 48
+    // "don't", m. 53 "for").
+    if (e.event.tenuto) {
+      const cx = (e.dots[0].x + e.dots.at(-1)!.x) / 2;
+      const top = y(e) - p.capsuleHeight / 2 - (e.event.staccato ? staccatoRoom : 0) - tenutoCenter - tenutoThickness / 2;
+      target.push({ kind: 'rect', x: cx - tenutoLength / 2 - 1.5, y: top - 1.5, width: tenutoLength + 3, height: tenutoThickness + 3, fill: '#ffffff',
+        opacity: p.lyricBackgroundOpacity, role: 'tenuto-background', eventId: e.event.id });
+      target.push({ kind: 'rect', x: cx - tenutoLength / 2, y: top, width: tenutoLength, height: tenutoThickness, fill: '#000000', role: 'tenuto', eventId: e.event.id });
+    }
+    // An accent: a traditional ">" just above the capsule (above any
+    // staccato dot, as in traditional notation), over the note's first dot.
     if (e.event.accent) {
-      const x = e.dots[0].x, bottom = y(e) - p.capsuleHeight / 2 - accentGap, top = bottom - accentHeight, thick = 1.3;
+      const x = e.dots[0].x, bottom = y(e) - p.capsuleHeight / 2 - accentGap - (e.event.staccato ? staccatoRoom : 0) - (e.event.tenuto ? tenutoRoom : 0), top = bottom - accentHeight, thick = 1.3;
       target.push({ kind: 'rect', x: x - accentWidth / 2 - 1.5, y: top - 1.5, width: accentWidth + 3, height: accentHeight + 3, fill: '#ffffff',
         opacity: p.lyricBackgroundOpacity, role: 'accent-background', eventId: e.event.id });
       target.push({ kind: 'path', d: `M ${x - accentWidth / 2} ${top} L ${x + accentWidth / 2} ${top + accentHeight / 2} L ${x - accentWidth / 2} ${bottom} L ${x - accentWidth / 2} ${bottom - thick} L ${x + accentWidth / 2 - 2.2 * thick} ${top + accentHeight / 2} L ${x - accentWidth / 2} ${top + thick} Z`,
@@ -1173,6 +1238,17 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       if (b.dot.beat > 0 && b.dot.beat % 4 === 0 && a.e.event.kind === 'rest' && b.e.event.kind === 'rest' && a.e.group === b.e.group) {
         const x = (a.dot.x + b.dot.x) / 2;
         shapes(m.system).push(line(x, y(b.e) - p.capsuleHeight / 2, x, y(b.e) + p.capsuleHeight / 2, '#ffffff', 1.5, 'rest-divider'));
+      }
+      // A sung note held across a four-beat group, or continued there without
+      // a new syllable, gets the same white divider (user, Go Where I Send
+      // Thee mm. 42 and 50, "door!" held for eight beats).
+      // Compound meters (6/8, 12/8, 6/4) group their beats in threes, so only
+      // simple meters take these four-beat dividers.
+      const compound = m.source.meter.numerator > 3 && m.source.meter.numerator % 3 === 0;
+      if (!compound && b.dot.beat > 0 && b.dot.beat % 4 === 0 && a.e.event.kind === 'note' && b.e.event.kind === 'note' && a.e.group === b.e.group &&
+          (a.e === b.e || !b.e.event.lyrics.length)) {
+        const x = (a.dot.x + b.dot.x) / 2;
+        shapes(m.system).push({ ...line(x, y(b.e) - p.capsuleHeight / 2, x, y(b.e) + p.capsuleHeight / 2, '#ffffff', 1.5, 'sustain-divider'), eventId: b.e.event.id });
       }
     }
   }
@@ -1354,7 +1430,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
           // height (user, Rutter Gloria m. 221).
           const split = splitDynamic(d.text), text = split.letters;
           const size = 18, side = Math.max(size + 4, measureText(text, size, p.serifFont) + 6);
-          const aboveY = capsuleTop(event.measure.system, highPitch(event)) - side / 2 - 7 - (event.event.accent ? accentGap + accentHeight : 0);
+          const aboveY = capsuleTop(event.measure.system, highPitch(event)) - side / 2 - 7 - articulationHeight(event.event);
           const atX = dynamicX, centerY = aboveY;
           const beside = onNote ? { beside: { id: `${m.source.number}:${m.source.directions.indexOf(d)}`, x: event.dots[0].x - capsuleInset - side / 2 - 2, y: y(event) } } : {};
           const dynamicId = split.modifier ? `${m.source.number}:${m.source.directions.indexOf(d)}` : undefined;
@@ -1649,8 +1725,14 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       const markings = target.filter((shape): shape is Extract<Shape, {kind: 'rect'}> =>
         shape.kind === 'rect' && ['dynamic-background', 'hairpin-background', 'fermata-background'].includes(shape.role ?? ''));
       for (const box of below ? [] : markings) {
-        if (box.x >= right + 2 || box.x + box.width <= left - 2) continue;
-        const arcTop = curveTop(curve, box.x - 2, box.x + box.width + 2);
+        // A dynamic's modifier word ("sub. p") clears the arc with its letters
+        // (Go Where I Send Thee m. 75, after the slur ending in m. 74).
+        const modifier = box.role === 'dynamic-background' && box.dynamicId ? target.filter(shape => shape.dynamicId === box.dynamicId &&
+          ['dynamic-modifier', 'dynamic-modifier-background'].includes(shape.role ?? '')) : [];
+        const modifierBacking = modifier.find((shape): shape is Extract<Shape, {kind: 'rect'}> => shape.kind === 'rect');
+        const spanLeft = Math.min(box.x, modifierBacking?.x ?? Infinity), spanRight = box.x + box.width;
+        if (spanLeft >= right + 2 || spanRight <= left - 2) continue;
+        const arcTop = curveTop(curve, spanLeft - 2, spanRight + 2);
         const centerX = box.x + box.width / 2, centerY = box.y + box.height / 2;
         const members = target.filter(shape => {
           if (box.role === 'dynamic-background') return shape.kind === 'text' && shape.role === 'dynamic' &&
@@ -1662,6 +1744,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
             Math.min(shape.y1, shape.y2) >= box.y && Math.max(shape.y1, shape.y2) <= box.y + box.height;
         });
         // A hairpin's visible wedge, not its translucent backing, clears the arc.
+        members.push(...modifier);
         const wedgeLines = members.filter((shape): shape is Extract<Shape, {kind: 'line'}> => shape.kind === 'line');
         if (box.y >= baseline + lowOffset + 2) continue;
         let newY: number;
@@ -1684,7 +1767,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
         const shift = newY - box.y;
         for (const member of members) {
           if (member.kind === 'line') { member.y1 += shift; member.y2 += shift; }
-          else if (member.kind === 'text' || member.kind === 'ellipse') member.y += shift;
+          else if (member.kind === 'text' || member.kind === 'ellipse' || member.kind === 'rect') member.y += shift;
           else if (member.kind === 'path') {
             // Fermata arches use absolute M/L/A commands; their final operand
             // is the endpoint y. Arc radii and flags must remain unchanged.

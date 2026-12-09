@@ -301,7 +301,7 @@ Among the existing scores, Gloria page 5 (m. 227) and Tallis If Ye Love Me page 
 
 **Decision:** The user asked that Rutter Gloria m. 221's "più" move right and down to sit next to the measure number, with the *f* moved down and a little right to make room. The user then confirmed the style: "più f" stays together and is entirely in the same bold italic as any other dynamic.
 
-**Consequence:** Common rule: a dynamic whose text has a modifier word before its letters ("più f", "sub. p") draws the word in the same bold italic as the letters, just before them. The backing square is sized to the letters alone, so the letters keep the usual dynamic height. The previous square, sized to the whole text, lifted "più f" well above the staff. At a system start, the word and letters move together beside the measure number. Bracketed dynamics ("(f)") are unchanged. Affected: Gloria mm. 221 and 249. Go Where I Send Thee m. 75 ("sub. p") follows the same rule, but its layout file currently fails to load (unknown setting `cueLeadInRests`), so it wasn't rendered.
+**Consequence:** Common rule: a dynamic whose text has a modifier word before its letters ("più f", "sub. p") draws the word in the same bold italic as the letters, just before them. The backing square is sized to the letters alone, so the letters keep the usual dynamic height. The previous square, sized to the whole text, lifted "più f" well above the staff. At a system start, the word and letters move together beside the measure number. Bracketed dynamics ("(f)") are unchanged. Affected: Gloria mm. 221 and 249. Go Where I Send Thee m. 75 ("sub. p") follows the same rule. (Its layout file did not load until the merge with origin/main brought in `cueLeadInRests`.)
 
 ## D-048 — Tempo and expression text keeps one height beside a rehearsal letter
 
@@ -409,3 +409,46 @@ Affected hairpins: Gloria mm. 199, 211, 250–251 and 254; No Small Wonder page 
 - the divided Sopranos and the Altos in mm. 59–60, singing the same rhythm together, as one Soprano & Alto stave of chords.
 
 **Consequence:** Cues may now be `clef: "bass"`, and cue events may carry `chord` pitches. The common renderer draws chords with one stem, stacked accidentals and a tie per held pitch. The clef rule leaves O Holy Night and As the Dark Awaits the Dawn unchanged (all cues there are treble). The full m. 16 is the new score-wide setting `cueLeadInRests` (default 0, so O Holy Night's confirmed 26-bar rest still runs up to its cue). A rendering fix came from this score: a dynamic moved off a measure number no longer lands on expression text placed beside it (m. 75 “sub. p” / “cresc.”). The Baritone Solo is not cued. Open questions are in the piece's `review.json`.
+
+## D-061 — Staccato
+
+**Decision:** The user asked what the dots over Go Where I Send Thee m. 35 "the door" mean (staccato) and chose to show them as a small dot above the note's capsule.
+
+**Consequence:** New semantic flag `staccato: true` on sung events, validated as a boolean. Rendered as a small black dot just above the capsule, centered over the note's dots (the user asked for it halfway between the two dots of a quarter note); with an accent, the dot sits below the ">". A dynamic on the note rises above both. Go Where I Send Thee encodes the printed tenor staccatos in mm. 35, 39, 48, 52, 53 and 56. Tenuto remains unencoded. No other score has staccatos.
+
+## D-062 — Quarter-note beats in Go Where I Send Thee; modifier words clear arcs; `dotGap`
+
+**Decision:** The user found the 4/2 measures from m. 41 far too wide and, after a trial at 85% scale with tighter spacing, chose one ACN beat per quarter note instead (four dots in 4/4 and 2/2, eight in 4/2). This replaces the eighth-note beat of D-060.
+
+**Consequence:** The score's `transcription.beatUnit` is 1/4; eighth notes are half dots. Its layout keeps full size with `beatSpacing: 14`, which fits the music on four pages (mm. 78–80 end page 4 instead of standing alone on page 5). Two common changes came out of the trial: a dynamic's modifier word ("sub. p") now clears an arc together with its letters, so it rises above a slur ending under it (m. 75 after the m. 74 slur); and a new score-wide setting `dotGap` (default 6) sets the smallest edge-to-edge gap between beat dots. No score overrides `dotGap`.
+
+## D-063 — Dots follow the beats; every half dot mates within its beat
+
+**Decision:** The user asked for Go Where I Send Thee m. 19 ("One for the lit-tle bit-ty": eighth, syncopated quarter, six eighths) to be drawn so every eighth note has a mate: "One" flat side right, "for" as two half dots with flat sides facing out, "the" flat side left, and so forth.
+
+**Consequence:** Common rule: an event's dots are cut at beat boundaries, so a note starting on a half beat begins with a half dot (and one ending on a half beat ends with one), with full dots for the whole beats between. Half dots pair only with the other half of their own beat. Among existing scores only Rutter Gloria Finale mm. 194–198 (6/8 dotted quarters after a beat-and-a-half) are also affected; Gloria was not re-rendered (its approved PDF stands until the user returns to it).
+
+## D-064 — White dividers in held notes at four-beat groups
+
+**Decision:** The user asked for a white vertical line in the capsule between each set of four dots in Go Where I Send Thee mm. 42 and 50 ("door!", eight beats in 4/2).
+
+**Consequence:** Common rule, matching the existing rest dividers: in a measure whose beat count is a multiple of four, a sung note crossing a four-beat group boundary (or a same-pitch continuation without a new syllable) gets a white divider there. Compound meters are excluded, since their beats group in threes. In Go Where I Send Thee this also marks mm. 58, 66, 73 and 77–79. When next rendered, Star Carol (mm. 49, 50, 54), Bogoroditse Devo (mm. 10, 14–18, 27, 28) and O Holy Night (mm. 32, 33, 46, 47, 78, 81, 83) gain dividers too; they were not re-rendered.
+
+## D-065 — Tenuto
+
+**Decision:** The user asked what the dash over Go Where I Send Thee m. 48 "don't" is (a tenuto) and asked to add tenutos to ACN, centered over the capsule and a little larger than in the original, like the staccato marks.
+
+**Consequence:** New semantic flag `tenuto: true` on sung events, validated as a boolean. Rendered as a short black line (12 × 1.8 units) centered over the note's dots, its center as high above the capsule as a staccato dot's center (the user raised it to match). Articulations stack upward: staccato, tenuto, accent; a dynamic on the note rises above them. Go Where I Send Thee encodes the two printed tenor tenutos, m. 48 "don't" and m. 53 "for". No other score has tenutos.
+
+## D-066 — Fall
+
+**Decision:** The user asked for the squiggly fall on "I" in Go Where I Send Thee m. 51 to be drawn as a line descending for the full duration of the capsule, with the lyric lowered to make room.
+
+**Consequence:** New semantic flag `fall: true` on sung events, validated as a boolean. Rendered as a filled wavy line beneath the capsule from the note's first dot to its last, descending 14 units. That note's lyric position moves down to clear it; word baselines then follow the usual rules. Go Where I Send Thee encodes the falls in m. 51 and the identical m. 55. No other score has falls.
+
+## D-067 — Fermata centers over its held note
+
+**Decision:** Refines D-022. The user asked for the fermata in Go Where I Send Thee m. 79 to be centered over the entire 8-beat breve. That capsule begins with the same-pitch notes of m. 78, so centering on the whole capsule put the mark near the m. 79 barline. A fermata now centers over the held note's own stretch of its capsule: from the capsule edge (or the held note's first dot) to its last dot (or the capsule edge). A note alone in its capsule is unaffected. Fermatas over rests keep their rule.
+
+**Consequence:** Of the current scores only Go Where I Send Thee m. 79 changes (checked by rendering every score's layout before and after).
+
