@@ -1,4 +1,4 @@
-import { addTime, compareTime, cueMidi, equalTime, rational, type AcnScore, type Rational } from './score.js';
+import { addTime, compareTime, cueMidi, equalTime, rational, type AcnScore, type CuePitch, type Rational } from './score.js';
 
 function requireValue(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`Invalid ACN score: ${message}`);
@@ -24,6 +24,9 @@ export function parseScore(value: unknown): AcnScore {
     requireValue(m && Number.isSafeInteger(m.number) && m.number > previousNumber, 'measure numbers must increase');
     requireValue(m.repeatOf === undefined || (Number.isSafeInteger(m.repeatOf) && measureNumbers.has(m.repeatOf)), `measure ${m.number} repeatOf must identify an earlier measure`);
     measureNumbers.add(m.number);
+    requireValue(m.pickup === undefined || typeof m.pickup === 'boolean', `measure ${m.number}: pickup must be a boolean`);
+    requireValue(!m.pickup || (m === score.part.measures[0] && m.duration && m.meter &&
+      m.duration.numerator * m.meter.denominator < m.meter.numerator * m.duration.denominator), `measure ${m.number}: only the first measure can be a pickup, and it must be shorter than its meter`);
     previousNumber = m.number;
     requireValue(m.sourceNumber === undefined || (Number.isSafeInteger(m.sourceNumber) && m.sourceNumber > 0), `measure ${m.number} source number`);
     fraction(m.duration, `measure ${m.number} duration`, true);
@@ -33,7 +36,7 @@ export function parseScore(value: unknown): AcnScore {
     for (const e of m.events) {
       requireValue(e && ['note', 'rest'].includes(e.kind) && typeof e.id === 'string' && e.id && !ids.has(e.id), `measure ${m.number} event identity`);
       ids.add(e.id);
-      requireValue(e.breathAfter === undefined || (e.kind === 'note' && typeof e.breathAfter === 'boolean'), `event ${e.id}: breathAfter must be a boolean on a sung note`);
+      requireValue(e.breathAfter === undefined || (e.kind === 'note' && (typeof e.breathAfter === 'boolean' || e.breathAfter === 'parenthesized')), `event ${e.id}: breathAfter must be a boolean or "parenthesized" on a sung note`);
       requireValue(e.fermata === undefined || typeof e.fermata === 'boolean', `event ${e.id}: fermata must be a boolean`);
       requireValue(e.accent === undefined || (e.kind === 'note' && typeof e.accent === 'boolean'), `event ${e.id}: accent must be a boolean on a sung note`);
       fraction(e.onset, `event ${e.id} onset`);
@@ -106,7 +109,7 @@ export function parseScore(value: unknown): AcnScore {
     const values = new Set(['1/1', '1/2', '1/4', '1/8', '1/16', '3/2', '3/4', '3/8', '3/16']);
     for (const cue of score.part.cues) {
       requireValue(cue && typeof cue.name === 'string' && ['treble', 'bass'].includes(cue.clef) && Array.isArray(cue.measures) && cue.measures.length > 0 && Array.isArray(cue.spans), 'cue must have a name, a treble or bass clef, measures, and spans');
-      const cueIds = new Map<string, { kind: string; midi?: number; index: number }>();
+      const cueIds = new Map<string, { kind: string; midi: number[]; index: number }>();
       let previous = 0;
       for (const cm of cue.measures) {
         const measure = score.part.measures.find(m => m.number === cm?.measure);
@@ -125,10 +128,17 @@ export function parseScore(value: unknown): AcnScore {
           cursor = addTime(cursor, e.duration);
           const fill = equalTime(e.onset, rational(0)) && equalTime(e.duration, measure.duration) && e.kind === 'rest';
           requireValue(fill || values.has(`${e.duration.numerator}/${e.duration.denominator}`), `cue event ${e.id}: unsupported note value`);
-          if (e.kind === 'note') requireValue(e.pitch && 'CDEFGAB'.includes(e.pitch.step) && e.pitch.step.length === 1 && [-1, 0, 1].includes(e.pitch.alter) && Number.isInteger(e.pitch.octave), `cue event ${e.id} pitch`);
+          const validPitch = (q: CuePitch | undefined): boolean => !!q && typeof q.step === 'string' && 'CDEFGAB'.includes(q.step) && q.step.length === 1 && [-1, 0, 1].includes(q.alter) && Number.isInteger(q.octave);
+          if (e.kind === 'note') requireValue(validPitch(e.pitch), `cue event ${e.id} pitch`);
+          if (e.chord !== undefined) {
+            // Chord notes share the event's rhythm; each staff position appears once.
+            requireValue(e.kind === 'note' && Array.isArray(e.chord) && e.chord.length > 0 && e.chord.every(validPitch), `cue event ${e.id} chord`);
+            const places = [e.pitch!, ...e.chord].map(q => `${q.step}${q.octave}`);
+            requireValue(new Set(places).size === places.length, `cue event ${e.id} chord repeats a staff position`);
+          }
           requireValue(Array.isArray(e.lyrics) && e.lyrics.length <= 1 && (e.kind === 'note' || e.lyrics.length === 0), `cue event ${e.id} lyrics`);
           for (const lyric of e.lyrics) requireValue(lyric && typeof lyric.text === 'string' && lyric.verse === 1 && ['single', 'begin', 'middle', 'end'].includes(lyric.syllabic), `cue event ${e.id} lyric`);
-          cueIds.set(e.id, { kind: e.kind, midi: e.pitch && cueMidi(e.pitch), index: cueIds.size });
+          cueIds.set(e.id, { kind: e.kind, midi: e.kind === 'note' ? [e.pitch!, ...(e.chord ?? [])].map(cueMidi) : [], index: cueIds.size });
         }
         requireValue(equalTime(cursor, measure.duration), `cue measure ${cm.measure} events do not fill its duration`);
       }
@@ -136,7 +146,7 @@ export function parseScore(value: unknown): AcnScore {
       for (const span of cue.spans) {
         const from = cueIds.get(span?.from), to = cueIds.get(span?.to);
         requireValue(span && ['tie', 'slur'].includes(span.kind) && from && to && from.index < to.index && from.kind === 'note' && to.kind === 'note', `cue ${cue.name}: invalid span`);
-        if (span.kind === 'tie') requireValue(to.index === from.index + 1 && from.midi === to.midi, `cue ${cue.name}: tie must connect consecutive notes at the same pitch`);
+        if (span.kind === 'tie') requireValue(to.index === from.index + 1 && from.midi.some(m => to.midi.includes(m)), `cue ${cue.name}: tie must connect consecutive notes sharing a pitch`);
       }
     }
   }

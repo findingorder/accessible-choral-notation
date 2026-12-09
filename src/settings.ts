@@ -51,6 +51,12 @@ export const defaultLayout = {
   pages: 1, pitchIndexPages: 'odd' as 'every' | 'even' | 'odd',
   leftTitle: '', centerTitle: '', rightTitle: '', centerSubtitle: '',
   width: 816, height: 1056, margin: 48, top: 64, firstPageTop: 88,
+  /**
+   * Music page scale. Below 1, music is laid out on a proportionally larger
+   * page and printed at the real page size, shrinking everything uniformly.
+   * The front cover is not scaled.
+   */
+  scale: 1,
   systems: 5, systemStep: 190, semitoneStep: 7, guideWidth: 128,
   measuresPerSystem: 4, musicMeasuresPerSystem: 'auto' as 'auto' | number,
   /** Place this many fewer measures on each music staff than would fit, widening the rest. */
@@ -65,6 +71,8 @@ export const defaultLayout = {
   multiMeasureRests: false,
   /** Print opening rest measures that cue another part as that part alone, without ACN staves. */
   openingCuesAlone: false,
+  /** Show this many whole-measure rests just before a cued measure in full (every rest dot), never condensed or merged into a multi-measure rest. */
+  cueLeadInRests: 0,
   dotRadius: 3.8, capsuleHeight: 14, capsuleEndPadding: 10, beatSpacing: 18, wordDividerPadding: 4,
   sansSerifFont: 'Roboto, sans-serif',
   serifFont: 'Times New Roman, Times, serif',
@@ -80,9 +88,9 @@ export function parseLayout(value: unknown, defaults: LayoutSettings = defaultLa
   for (const [key, item] of Object.entries(value)) {
     if (!Object.hasOwn(defaultLayout, key)) throw new Error(`Unknown layout setting: ${key}`);
     const field = key as keyof LayoutSettings;
-    if (key === 'musicMeasuresBelowFit') {
+    if (key === 'musicMeasuresBelowFit' || key === 'cueLeadInRests') {
       if (typeof item !== 'number' || !Number.isSafeInteger(item) || item < 0) {
-        throw new Error('Layout setting musicMeasuresBelowFit must be a whole number, 0 or more.');
+        throw new Error(`Layout setting ${key} must be a whole number, 0 or more.`);
       }
     } else if (typeof defaultLayout[field] === 'number') {
       if (typeof item !== 'number' || !Number.isFinite(item) || item <= 0) {
@@ -133,6 +141,8 @@ export function parseLayout(value: unknown, defaults: LayoutSettings = defaultLa
   if (![400, 500, 600, 700].includes(result.lyricFontWeight)) throw new Error('lyricFontWeight must be 400, 500, 600, or 700.');
   if (result.lyricBackgroundOpacity > 1) throw new Error('lyricBackgroundOpacity must be at most 1.');
   if (result.capsuleHeight < 2 * result.dotRadius + 2) throw new Error('Capsule height must leave room around dots.');
+  if (result.scale > 2) throw new Error('Layout setting scale must be at most 2.');
+  const pageWidth = result.width / result.scale, pageHeight = result.height / result.scale;
   const hasTitles = [result.leftTitle, result.centerTitle, result.rightTitle, result.centerSubtitle].some(Boolean);
   const firstTop = hasTitles ? result.firstPageTop : result.top;
   if (hasTitles &&
@@ -140,15 +150,20 @@ export function parseLayout(value: unknown, defaults: LayoutSettings = defaultLa
     throw new Error('Not enough space above the staff for titles. Increase firstPageTop.');
   }
   const staffHeight = 20 * result.semitoneStep;
-  if (result.guideWidth < 120 || result.width - 2 * result.margin <= result.guideWidth) {
+  if (result.guideWidth < 120 || pageWidth - 2 * result.margin <= result.guideWidth) {
     throw new Error('Pitch index needs guideWidth >= 120 and space for measures inside the page margins.');
   }
   if (result.top - result.measureNumberGap - result.measureNumberSize < 0 ||
-      Math.max(result.top, firstTop) + (result.systems - 1) * result.systemStep + staffHeight + 7 > result.height - result.margin) {
+      Math.max(result.top, firstTop) + (result.systems - 1) * result.systemStep + staffHeight + 7 > pageHeight - result.margin) {
     throw new Error('Staffs or labels do not fit vertically on the page. Adjust height, top, firstPageTop, margin, systems, or systemStep.');
   }
   if (result.systems > 1 && result.systemStep <= staffHeight + result.measureNumberGap + result.measureNumberSize) {
     throw new Error('Systems overlap. Increase systemStep or decrease semitoneStep.');
   }
   return result;
+}
+
+/** Settings for laying out music pages: the page enlarged by 1 / scale. */
+export function musicPageLayout(p: LayoutSettings): LayoutSettings {
+  return p.scale === 1 ? p : { ...p, width: p.width / p.scale, height: p.height / p.scale };
 }

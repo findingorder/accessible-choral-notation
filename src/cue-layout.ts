@@ -1,7 +1,7 @@
 import { clefGlyphs } from './clef-glyphs.js';
 import { cueGlyphs } from './cue-glyphs.js';
 import type { Shape } from './layout.js';
-import type { Cue, CueEvent, CueMeasure, Rational } from './score.js';
+import type { Cue, CueClef, CueEvent, CueMeasure, CuePitch, Rational } from './score.js';
 import type { MeasureText } from './text-metrics.js';
 
 /**
@@ -26,10 +26,14 @@ const value = (r: Rational): number => r.numerator / r.denominator;
 
 type Accidental = 'sharp' | 'flat' | 'natural';
 type NoteValue = 'whole' | 'half' | 'quarter' | 'eighth' | 'sixteenth' | 'measure';
+/** One notehead of a note or chord: half staff spaces above the bottom line. */
+interface Head { pos: number; accidental?: Accidental; accidentalColumn: number; side: -1 | 0 | 1 }
 interface Item {
   event: CueEvent; beat: number; value: NoteValue; dotted: boolean;
-  /** Half staff spaces above the bottom line (E4 = 0). */
-  pos: number; accidental?: Accidental; stemUp: boolean; beamed: boolean;
+  /** Heads from lowest to highest (none for a rest). */
+  heads: Head[];
+  /** Half staff spaces above the bottom line of the head at the stem's tip (4 for a rest). */
+  pos: number; stemUp: boolean; beamed: boolean;
   left: number; right: number; lyricWidth: number; x: number;
   /** Far end of the stem, including any beam, once drawn. */
   stemTip?: number;
@@ -49,16 +53,19 @@ const glyphBounds = (d: string): number[] => {
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 };
 const trebleBounds = glyphBounds(clefGlyphs.treble.d);
-const clefWidth = (clef: Cue['clef']): number => { const b = glyphBounds(clefGlyphs[clef].d); return (b[2] - b[0]) * g; };
+const clefBounds: Record<CueClef, number[]> = { treble: trebleBounds, bass: glyphBounds(clefGlyphs.bass.d) };
 const accidentalWidth = (a: Accidental): number => (cueGlyphs[a].bounds[2] - cueGlyphs[a].bounds[0]) * accidentalScale;
 /** Font y of each accidental's notional pitch position (bowl of the flat, center of the others). */
 const accidentalAnchor: Record<Accidental, number> = { sharp: 178, natural: 95, flat: 110 };
 
 const diatonic = (step: string, octave: number): number => octave * 7 + 'CDEFGAB'.indexOf(step);
-/** Diatonic step of each clef's bottom staff line: E4 in treble, G2 in bass. */
-const bottomLines: Record<Cue['clef'], number> = { treble: diatonic('E', 4), bass: diatonic('G', 2) };
-/** Room before the first cue measure for the clef, if shown. Cue staves have no key signature. */
-export const cuePrefixWidth = (clef: boolean, kind: Cue['clef'] = 'treble'): number => clef ? clefWidth(kind) + 0.9 * s : 0;
+/** Pitch of each clef's bottom staff line. */
+const bottomLine: Record<CueClef, number> = { treble: diatonic('E', 4), bass: diatonic('G', 2) };
+const headPos = (p: CuePitch, clef: CueClef): number => diatonic(p.step, p.octave) - bottomLine[clef];
+/** Room before a cue measure for its clef, if shown. Cue staves have no key signature. */
+export const cuePrefixWidth = (show: boolean, clef: CueClef = 'treble'): number =>
+  show ? (clefBounds[clef][2] - clefBounds[clef][0]) * g + 0.9 * s : 0;
+const pitchesOf = (e: CueEvent): CuePitch[] => e.kind === 'note' ? [e.pitch!, ...(e.chord ?? [])] : [];
 
 /** Traditional time-signature digits, two staff spaces tall each. */
 const meterSize = 3 * s;
@@ -86,22 +93,22 @@ const restWidth = (v: NoteValue): number => v === 'quarter' ? (cueGlyphs.quarter
  * placement: note values, staff positions, accidentals, stems, beams, extents.
  */
 function measureItems(cm: CueMeasure, measureDuration: Rational, meter: { numerator: number; denominator: number }, beatUnit: number,
-  measureText: MeasureText, serif: string, clef: Cue['clef'] = 'treble'): Item[] {
+  measureText: MeasureText, serif: string, clef: CueClef = 'treble'): Item[] {
   const shown = new Map<string, number>();
   const items: Item[] = cm.events.map(event => {
     const { value: v, dotted } = noteValue(event, measureDuration);
-    let pos = 4, accidental: Accidental | undefined;
-    if (event.kind === 'note') {
-      const p = event.pitch!;
-      pos = diatonic(p.step, p.octave) - bottomLines[clef];
+    const heads: Head[] = pitchesOf(event).map(p => {
       // Cue staves show no key signature: each altered note carries its accidental,
       // once per measure, with a natural if it is later cancelled there.
       const key = `${p.step}${p.octave}`, current = shown.get(key) ?? 0;
-      if (p.alter !== current) accidental = p.alter === 1 ? 'sharp' : p.alter === -1 ? 'flat' : 'natural';
+      const accidental: Accidental | undefined = p.alter === current ? undefined : p.alter === 1 ? 'sharp' : p.alter === -1 ? 'flat' : 'natural';
       shown.set(key, p.alter);
-    }
+      return { pos: headPos(p, clef), accidental, accidentalColumn: 0, side: 0 as const };
+    }).sort((a, b) => a.pos - b.pos);
+    // A chord's stem goes away from the head farthest from the middle line.
+    const stemUp = heads.length ? heads[0].pos + heads.at(-1)!.pos < 8 : true;
     const lyric = event.lyrics[0];
-    return { event, beat: value(event.onset) / beatUnit, value: v, dotted, pos, accidental, stemUp: pos < 4, beamed: false,
+    return { event, beat: value(event.onset) / beatUnit, value: v, dotted, heads, pos: 4, stemUp, beamed: false,
       left: 0, right: 0, lyricWidth: lyric ? measureText(lyric.text, cueLyricSize, serif) : 0, x: 0 };
   });
   // Beam eighths and sixteenths within each beat (a dotted quarter in compound
@@ -132,9 +139,11 @@ function measureItems(cm: CueMeasure, measureDuration: Rational, meter: { numera
   }
   for (const beam of beams) {
     // The note farthest from the middle line chooses the side.
-    const far = beam.reduce((a, b) => Math.abs(b.pos - 4) > Math.abs(a.pos - 4) ? b : a);
-    for (const it of beam) { it.beamed = true; it.stemUp = far.pos < 4; }
+    const extremes = beam.flatMap(it => [it.heads[0].pos, it.heads.at(-1)!.pos]);
+    const far = extremes.reduce((a, b) => Math.abs(b - 4) > Math.abs(a - 4) ? b : a);
+    for (const it of beam) { it.beamed = true; it.stemUp = far < 4; }
   }
+  for (const it of items) arrangeHeads(it);
   (items as Item[] & { beams?: Item[][] }).beams = beams;
   for (const it of items) {
     if (it.event.kind === 'rest') {
@@ -143,10 +152,43 @@ function measureItems(cm: CueMeasure, measureDuration: Rational, meter: { numera
       continue;
     }
     const hw = it.value === 'whole' ? wholeWidth : headWidth;
-    it.left = hw / 2 + (it.accidental ? accidentalWidth(it.accidental) + 0.25 * s : 0);
-    it.right = hw / 2 + (it.dotted ? 0.9 * s : 0) + (!it.beamed && it.stemUp && (it.value === 'eighth' || it.value === 'sixteenth') ? 0.9 * s : 0);
+    const shifted = (side: number): number => it.heads.some(h => h.side === side) ? hw - stemWidth : 0;
+    it.left = hw / 2 + shifted(-1) + accidentalRoom(it.heads);
+    it.right = hw / 2 + shifted(1) + (it.dotted ? 0.9 * s : 0) + (!it.beamed && it.stemUp && (it.value === 'eighth' || it.value === 'sixteenth') ? 0.9 * s : 0);
   }
   return items;
+}
+/**
+ * Settle a note's heads once its stem direction is known: the tip head, heads
+ * a second apart moved to the other side of the stem, and accidental columns.
+ */
+function arrangeHeads(it: Item): void {
+  if (!it.heads.length) return;
+  it.pos = it.stemUp ? it.heads.at(-1)!.pos : it.heads[0].pos;
+  // Walk from the stem's base: a head a second from an unmoved neighbour moves
+  // across the stem (right when the stem is up, left when it is down).
+  const order = it.stemUp ? it.heads : [...it.heads].reverse();
+  let previous: Head | undefined;
+  for (const h of order) {
+    h.side = previous && previous.side === 0 && Math.abs(h.pos - previous.pos) === 1 ? (it.stemUp ? 1 : -1) : 0;
+    previous = h;
+  }
+  // Accidentals from the top down, each in the nearest column where it clears
+  // the others by more than a sixth.
+  const columns: number[][] = [];
+  for (const h of [...it.heads].reverse()) {
+    if (!h.accidental) continue;
+    let c = 0;
+    while (columns[c]?.some(p => Math.abs(p - h.pos) < 6)) c++;
+    (columns[c] ??= []).push(h.pos);
+    h.accidentalColumn = c;
+  }
+}
+/** Width of the accidental columns left of a note's heads. */
+function accidentalRoom(heads: Head[]): number {
+  const widths: number[] = [];
+  for (const h of heads) if (h.accidental) widths[h.accidentalColumn] = Math.max(widths[h.accidentalColumn] ?? 0, accidentalWidth(h.accidental) + 0.25 * s);
+  return widths.reduce((sum, w) => sum + (w ?? 0), 0);
 }
 const beamsOf = (items: Item[]): Item[][] => (items as Item[] & { beams?: Item[][] }).beams ?? [];
 
@@ -162,7 +204,7 @@ const edgeLeft = (it: Item): number => Math.max(it.left + 0.8 * s, it.lyricWidth
 const edgeRight = (it: Item): number => Math.max(it.right + 0.8 * s, it.lyricWidth / 2 + 1);
 
 export interface CueMeasureInput {
-  cue: CueMeasure; duration: Rational; meter: { numerator: number; denominator: number }; clef?: Cue['clef'];
+  cue: CueMeasure; duration: Rational; meter: { numerator: number; denominator: number }; clef?: CueClef;
 }
 /** Minimum horizontal room one cue measure needs between its barlines. */
 export function cueMeasureWidth(input: CueMeasureInput, beatUnit: number, measureText: MeasureText, serif: string): number {
@@ -185,9 +227,10 @@ export function cueVerticalMetrics(cues: Cue[]): { lift: number; below: number; 
   let low = 0, high = 8;
   for (const cue of cues) for (const cm of cue.measures) for (const e of cm.events) {
     if (e.kind !== 'note') continue;
-    const pos = diatonic(e.pitch!.step, e.pitch!.octave) - bottomLines[cue.clef];
-    low = Math.min(low, pos - 1.2, pos >= 4 ? pos - 7 : 0);
-    high = Math.max(high, pos + 1.2, pos < 4 ? pos + 7 : 0);
+    const positions = pitchesOf(e).map(p => headPos(p, cue.clef));
+    const lo = Math.min(...positions), hi = Math.max(...positions), up = lo + hi < 8;
+    low = Math.min(low, lo - 1.2, up ? 0 : lo - 7);
+    high = Math.max(high, hi + 1.2, up ? hi + 7 : 0);
   }
   const below = Math.max(-low * s / 2, 1.5 * s) + 2;
   const above = Math.max((high - 8) * s / 2, (trebleBounds[3] - 1000) * g) + 3 + cueLabelSize;
@@ -204,7 +247,7 @@ export interface CueRunMeasure {
 }
 export interface CueRun {
   cue: Cue; measures: CueRunMeasure[];
-  /** Whether this stave shows its clef: only the score's first cue stave does. */
+  /** Whether this stave shows its clef: the score's first cue stave, and any whose clef differs from the cue stave before it. */
   clef: boolean;
   /** y of the ACN staff's top line; the cue sits above it. */
   staffTop: number;
@@ -226,7 +269,7 @@ export function cueRunShapes(run: CueRun, beatUnit: number, measureText: Measure
     else if (m.endBarline === 'end') { bar(m.right - 2.4); bar(m.right - 0.8, 1.6); }
     else bar(m.right);
   }
-  if (run.clef) shapes.push({ kind: 'path', d: placeGlyph(clefGlyphs[run.cue.clef].d, x0 + 0.3 * s - glyphBounds(clefGlyphs[run.cue.clef].d)[0] * g, bottom, g), fill: cueColor, role: 'cue-clef' });
+  if (run.clef) shapes.push({ kind: 'path', d: placeGlyph(clefGlyphs[run.cue.clef].d, x0 + 0.3 * s - clefBounds[run.cue.clef][0] * g, bottom, g), fill: cueColor, role: 'cue-clef' });
   if (label) shapes.push({ kind: 'text', text: run.cue.name, x: x0, y: yPos(8) - (trebleBounds[3] - 1000) * g - 3 - cueLabelSize / 2,
     size: cueLabelSize, italic: true, fontFamily: serif, anchor: 'start', fill: cueColor, role: 'cue-label' });
 
@@ -314,24 +357,34 @@ function drawMeasure(items: Item[], shapes: Shape[], yPos: (pos: number) => numb
     for (const it of beam) stemTips.set(it, at(stemX(it)) + shift);
   }
   for (const it of items) {
-    const y = yPos(it.pos);
     if (it.event.kind === 'rest') { drawRest(it, shapes, yPos); continue; }
-    // Ledger lines below and above the staff.
-    const hw = it.value === 'whole' ? wholeWidth : headWidth;
-    for (let k = -2; k >= it.pos; k -= 2) shapes.push({ kind: 'line', x1: it.x - hw / 2 - 0.35 * s, y1: yPos(k), x2: it.x + hw / 2 + 0.35 * s, y2: yPos(k), color: cueColor, width: lineWidth, role: 'cue-ledger' });
-    for (let k = 10; k <= it.pos; k += 2) shapes.push({ kind: 'line', x1: it.x - hw / 2 - 0.35 * s, y1: yPos(k), x2: it.x + hw / 2 + 0.35 * s, y2: yPos(k), color: cueColor, width: lineWidth, role: 'cue-ledger' });
+    const hw = it.value === 'whole' ? wholeWidth : headWidth, across = hw - stemWidth;
+    const lo = it.heads[0].pos, hi = it.heads.at(-1)!.pos;
+    const leftShift = it.heads.some(h => h.side < 0) ? across : 0, rightShift = it.heads.some(h => h.side > 0) ? across : 0;
+    // Ledger lines below and above the staff, under every head.
+    const lx0 = it.x - hw / 2 - leftShift - 0.35 * s, lx1 = it.x + hw / 2 + rightShift + 0.35 * s;
+    for (let k = -2; k >= lo; k -= 2) shapes.push({ kind: 'line', x1: lx0, y1: yPos(k), x2: lx1, y2: yPos(k), color: cueColor, width: lineWidth, role: 'cue-ledger' });
+    for (let k = 10; k <= hi; k += 2) shapes.push({ kind: 'line', x1: lx0, y1: yPos(k), x2: lx1, y2: yPos(k), color: cueColor, width: lineWidth, role: 'cue-ledger' });
     const head = it.value === 'whole' ? cueGlyphs.wholeHead : it.value === 'half' ? cueGlyphs.voidHead : cueGlyphs.blackHead;
     const centerY = (head.bounds[1] + head.bounds[3]) / 2;
-    shapes.push({ kind: 'path', d: placeGlyph(head.d, it.x - hw / 2 - head.bounds[0] * g, y + centerY * g, g), fill: cueColor, role: 'cue-note', eventId: it.event.id });
-    if (it.accidental) {
-      const a = it.accidental, w = accidentalWidth(a);
-      shapes.push({ kind: 'path', d: placeGlyph(cueGlyphs[a].d, it.x - hw / 2 - 0.25 * s - w - cueGlyphs[a].bounds[0] * accidentalScale, y + accidentalAnchor[a] * accidentalScale, accidentalScale), fill: cueColor, role: 'cue-accidental' });
+    const columnWidths: number[] = [];
+    for (const h of it.heads) if (h.accidental) columnWidths[h.accidentalColumn] = Math.max(columnWidths[h.accidentalColumn] ?? 0, accidentalWidth(h.accidental) + 0.25 * s);
+    for (const h of it.heads) {
+      const y = yPos(h.pos), hx = it.x + h.side * across;
+      shapes.push({ kind: 'path', d: placeGlyph(head.d, hx - hw / 2 - head.bounds[0] * g, y + centerY * g, g), fill: cueColor, role: 'cue-note', eventId: it.event.id });
+      if (h.accidental) {
+        const a = h.accidental, w = accidentalWidth(a);
+        const right = it.x - hw / 2 - leftShift - 0.25 * s - columnWidths.slice(0, h.accidentalColumn).reduce((sum, c) => sum + (c ?? 0), 0);
+        shapes.push({ kind: 'path', d: placeGlyph(cueGlyphs[a].d, right - w - cueGlyphs[a].bounds[0] * accidentalScale, y + accidentalAnchor[a] * accidentalScale, accidentalScale), fill: cueColor, role: 'cue-accidental' });
+      }
+      if (it.dotted) shapes.push({ kind: 'ellipse', x: it.x + hw / 2 + rightShift + 0.55 * s, y: h.pos % 2 === 0 ? y - s / 2 : y, rx: 0.22 * s, ry: 0.22 * s, fill: cueColor, stroke: 'none', role: 'cue-dot' });
     }
-    if (it.dotted) shapes.push({ kind: 'ellipse', x: it.x + hw / 2 + 0.55 * s, y: it.pos % 2 === 0 ? y - s / 2 : y, rx: 0.22 * s, ry: 0.22 * s, fill: cueColor, stroke: 'none', role: 'cue-dot' });
+    const y = yPos(it.stemUp ? lo : hi);
     if (it.value === 'whole') continue;
     const up = it.stemUp, stemX = up ? it.x + headWidth / 2 - stemWidth / 2 : it.x - headWidth / 2 + stemWidth / 2;
     // Stems reach at least the middle line from notes far outside the staff.
-    const tip = stemTips.get(it) ?? (up ? Math.min(y - 3.5 * s, yPos(4)) : Math.max(y + 3.5 * s, yPos(4)));
+    const tipY = yPos(it.pos);
+    const tip = stemTips.get(it) ?? (up ? Math.min(tipY - 3.5 * s, yPos(4)) : Math.max(tipY + 3.5 * s, yPos(4)));
     it.stemTip = stemTips.has(it) ? tip - (up ? 1 : -1) * 0.5 * s : tip;
     shapes.push({ kind: 'line', x1: stemX, y1: y + (up ? -0.15 : 0.15) * s, x2: stemX, y2: tip, color: cueColor, width: stemWidth, role: 'cue-stem' });
     if (!it.beamed && (it.value === 'eighth' || it.value === 'sixteenth')) {
@@ -366,30 +419,44 @@ function drawSpans(run: CueRun, items: Item[], shapes: Shape[], yPos: (pos: numb
     const ia = events.indexOf(span.from), ib = events.indexOf(span.to);
     // Skip spans that pass entirely through this run without an endpoint in it.
     const anchor = a ?? b!, ends = [a, b].filter((it): it is Item => !!it);
-    // Ties curve away from the stem; slurs go above unless every end has its stem up.
-    const above = span.kind === 'tie' ? !anchor.stemUp : !ends.every(it => it.stemUp);
-    const dir = above ? -1 : 1;
-    const xa = a ? a.x + (span.kind === 'tie' ? headWidth / 2 + 0.15 * s : 0) : left;
-    const xb = b ? b.x - (span.kind === 'tie' ? headWidth / 2 + 0.15 * s : 0) : right;
-    const offset = span.kind === 'tie' ? 0.7 * s : 1.3 * s;
-    let ya = (a ? yPos(a.pos) : yPos(b!.pos)) + dir * offset, yb = (b ? yPos(b.pos) : yPos(a!.pos)) + dir * offset;
-    if (span.kind === 'slur' && a && b && a.stemUp === above) ya += dir * 2.5 * s;
-    if (span.kind === 'slur' && a && b && b.stemUp === above) yb += dir * 2.5 * s;
-    let height = Math.min(0.5 * s + 0.06 * (xb - xa), 2 * s);
-    // Clear the notes in between.
-    for (const it of items) {
-      const ii = events.indexOf(it.event.id);
-      if (ii <= ia || ii >= ib || it.event.kind !== 'note') continue;
-      const t = (it.x - xa) / Math.max(xb - xa, 1);
-      const chord = ya + (yb - ya) * t;
-      // A stem on the slur's side reaches its tip (or beam); otherwise clear the head.
-      const extreme = it.stemUp === above ? (it.stemTip ?? yPos(it.pos) + dir * 3.5 * s) + dir * 0.3 * s : yPos(it.pos) + dir * 1.0 * s;
-      // A quadratic arc rises 4·h·t(1−t) above its chord at fraction t.
-      const needed = dir < 0 ? chord - extreme : extreme - chord;
-      if (needed > 0) height = Math.max(height, needed / (4 * t * (1 - t)) + 0.3 * s);
+    const top = (it: Item): number => it.heads.at(-1)!.pos, bottom = (it: Item): number => it.heads[0].pos;
+    // A tie joins each pitch held from one chord into the next; a slur joins the outer notes.
+    const strands: { pos: number; above: boolean }[] = [];
+    if (span.kind === 'tie') {
+      const held = anchor.heads.map(h => h.pos).filter(pos => ends.every(it => it.heads.some(h => h.pos === pos)));
+      // Ties curve away from the stem; in a chord, the upper half curve up and the lower half down.
+      held.forEach((pos, i) => strands.push({ pos, above: held.length === 1 && anchor.heads.length === 1 ? !anchor.stemUp : i >= held.length / 2 }));
+    } else {
+      // Slurs go above unless every end has its stem up.
+      const above = !ends.every(it => it.stemUp);
+      strands.push({ pos: NaN, above });
     }
-    const cx = (xa + xb) / 2, cy = (ya + yb) / 2 + dir * 2 * height, thick = 0.22 * s;
-    shapes.push({ kind: 'path', d: `M ${xa} ${ya} Q ${cx} ${cy} ${xb} ${yb} Q ${cx} ${cy - dir * thick * 2} ${xa} ${ya} Z`, fill: cueColor, role: span.kind === 'tie' ? 'cue-tie' : 'cue-slur' });
+    for (const { pos, above } of strands) {
+      const dir = above ? -1 : 1;
+      const at = (it: Item): number => span.kind === 'tie' ? pos : above ? top(it) : bottom(it);
+      const xa = a ? a.x + (span.kind === 'tie' ? headWidth / 2 + 0.15 * s : 0) : left;
+      const xb = b ? b.x - (span.kind === 'tie' ? headWidth / 2 + 0.15 * s : 0) : right;
+      const offset = span.kind === 'tie' ? 0.7 * s : 1.3 * s;
+      let ya = yPos(at(a ?? b!)) + dir * offset, yb = yPos(at(b ?? a!)) + dir * offset;
+      if (span.kind === 'slur' && a && b && a.stemUp === above) ya += dir * 2.5 * s;
+      if (span.kind === 'slur' && a && b && b.stemUp === above) yb += dir * 2.5 * s;
+      let height = Math.min(0.5 * s + 0.06 * (xb - xa), 2 * s);
+      // Clear the notes in between.
+      for (const it of items) {
+        const ii = events.indexOf(it.event.id);
+        if (ii <= ia || ii >= ib || it.event.kind !== 'note') continue;
+        const t = (it.x - xa) / Math.max(xb - xa, 1);
+        const chord = ya + (yb - ya) * t;
+        // A stem on the arc's side reaches its tip (or beam); otherwise clear the head.
+        const head = yPos(above ? top(it) : bottom(it));
+        const extreme = it.stemUp === above ? (it.stemTip ?? head + dir * 3.5 * s) + dir * 0.3 * s : head + dir * 1.0 * s;
+        // A quadratic arc rises 4·h·t(1−t) above its chord at fraction t.
+        const needed = dir < 0 ? chord - extreme : extreme - chord;
+        if (needed > 0) height = Math.max(height, needed / (4 * t * (1 - t)) + 0.3 * s);
+      }
+      const cx = (xa + xb) / 2, cy = (ya + yb) / 2 + dir * 2 * height, thick = 0.22 * s;
+      shapes.push({ kind: 'path', d: `M ${xa} ${ya} Q ${cx} ${cy} ${xb} ${yb} Q ${cx} ${cy - dir * thick * 2} ${xa} ${ya} Z`, fill: cueColor, role: span.kind === 'tie' ? 'cue-tie' : 'cue-slur' });
+    }
   }
 }
 
@@ -434,7 +501,10 @@ export function aloneRuns(list: AloneMeasure[], left: number, right: number, bea
     return room + Math.max(cueMeasureWidth({ cue: m.measure, duration: m.duration, meter: m.meter, clef: m.cue.clef }, beatUnit, measureText, serif),
       rest ? aloneRest : value(m.duration) * 4 * aloneQuarter);
   });
-  const space = (from: number): number => right - left - (from === 0 ? cuePrefixWidth(true, list[0].cue.clef) : 0);
+  // A line shows its clef when it is the first or its clef differs from the line before.
+  const clefAt = (from: number): boolean => from === 0 || list[from].cue.clef !== list[from - 1].cue.clef;
+  const prefix = (from: number): number => cuePrefixWidth(clefAt(from), list[from].cue.clef);
+  const space = (from: number): number => right - left - prefix(from);
   // Fewest lines first, then the most even fill: best[i] covers measures i onward.
   const best: { lines: number; cost: number; end: number }[] = [];
   best[list.length] = { lines: 0, cost: 0, end: list.length };
@@ -454,7 +524,7 @@ export function aloneRuns(list: AloneMeasure[], left: number, right: number, bea
   for (let i = 0; i < list.length; i = best[i].end) {
     const total = natural.slice(i, best[i].end).reduce((sum, w) => sum + w, 0);
     if (total > space(i) + 0.01) throw new Error(`Measure ${list[i].number}: the other part does not fit across the page.`);
-    let x = left + (i === 0 ? cuePrefixWidth(true, list[0].cue.clef) : 0);
+    let x = left + prefix(i);
     const measures = list.slice(i, best[i].end).map((m, k): CueRunMeasure => {
       const width = natural[i + k] * space(i) / total, from = x + (shown[i + k] ? meterRoom(m.meter, measureText, serif) : 0) + 1.6 * s, to = x + width;
       const beats = value(m.duration) / beatUnit;
@@ -462,7 +532,7 @@ export function aloneRuns(list: AloneMeasure[], left: number, right: number, bea
       return { cue: m.measure, duration: m.duration, meter: m.meter, left: to - width, right: to, endBarline: m.endBarline, showMeter: shown[i + k],
         beatX: beat => from + (to - from) * beat / beats };
     });
-    runs.push({ number: list[i].number, run: { cue: list[i].cue, measures, clef: i === 0, staffTop: 0 } });
+    runs.push({ number: list[i].number, run: { cue: list[i].cue, measures, clef: clefAt(i), staffTop: 0 } });
   }
   return runs;
 }

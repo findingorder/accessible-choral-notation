@@ -163,6 +163,73 @@ Divisi arc placement: lower voices now curve below their capsules, between notes
 
 Shared divisi hairpins are merged by kind and musical endpoints as complete symbols (both strokes plus backing). When voice-specific arc clearance places copies at different heights, retain the higher complete wedge rather than merging individual lines, which could leave an extra stroke. Regression coverage exercises differing voice pitches and arc clearance.
 
+### PDF transcription workflow
+
+Scores are converted by an AI agent reading the source PDF. There is still no automatic PDF importer. Precedents:
+
+- **Output files:**
+  - `output/<name>.acn.json` with `source.format: "PDF"`, the source file's sha256 and `importNotes`;
+  - the required `output/<name>.acn-layout.json` (four title fields plus score-wide overrides);
+  - `pdf-reading.json` with the measure-by-measure reading;
+  - `review.json` with checks, choices, uncertainties and unencoded markings.
+- **Repeats:** follow the Tallis precedent. Write them out with consecutive measure numbers, use `repeatOf` on second-pass measures (which primes rehearsal letters, e.g. A′), and give events unique IDs. The renderer shows one lyric verse per event, so unfolding is also how verses 2+ are carried.
+- **Scanned PDFs:** when the PDF has no text layer, the agent reads pitches against the staff lines from 300 dpi page renders, checking each borderline notehead at higher zoom. Repeated passages give a useful cross-check. Watch for page skew and beams being mistaken for staff lines.
+
+### Second PDF transcription: Rutter *Star Carol* (Tenor)
+
+Created 2026-11-21 in `acn-scores/Rutter - Star Carol/` from `Rutter - Star Carol - Original.pdf`. The source is a 6-page scan with 71 printed measures and no printed measure numbers. The files are:
+
+- `output/star-carol-tenor.acn.json`, the score. It has:
+  - 90 ACN measures, 319 notes, 38 rests and 25 ties/slurs;
+  - range D3–F#4 inside the standard C3–G+4 staff;
+  - 4/4 with two sharps, a quarter-note ACN beat, and opening tempo "Brightly" with half note = 136.
+- `output/star-carol-tenor.acn-layout.json`: titles "Star Carol" / "John Rutter" / "Tenor", with monochrome lines and pitch-based notes.
+- `pdf-reading.json` and `review.json`.
+
+Transcription choices:
+
+- **Voice selection changes with the texture.**
+  - Verses 1, 2 and 4 and the harmonised refrains: the tenor is the stems-up voice of the shared T.B. staff and sings the S.A. text line.
+  - The "ALL VOICES" passages: the tenor is the treble melody an octave lower.
+  - Verse 3: the tenor has its own staff, sung on "Ah".
+- **Repeat unfolded:** printed 1–25 (verse 1), 5–23 (verse 2, `repeatOf`), 26–27, then 28–71, giving ACN 1–90.
+- **Rehearsal B** appears only on the first-time bar (ACN 24), where the box is printed; the second pass (ACN 45) has no letter.
+- **Not encoded:** accents, staccato and tenuto marks, because ACN has no representation for them yet.
+
+Open uncertainties for user review:
+
+- printed m34: shared-stem chord, A3 taken as tenor over F#3;
+- printed m22/45/66 on "son": G3 taken as tenor, briefly crossing below the bass's A3;
+- printed m40, "this": C#4, read with low confidence;
+- whether the m6 tie also applies on the verse-2 pass.
+
+Status: since rendered and reviewed with the user; see D-058 and D-059 for the rules that came from that review.
+
 ### O Holy Night: soloist cue staves
 
 `acn-scores/Clydesdale - O Holy Night/output/o-holy-night-tenor.acn.json` (D-038) is transcribed from the three-page choir-score scan: 83 measures, eighth-note ACN beats, 4/4, 12/8 and 2/4 with key changes (C, A, C, D-flat). The tenor is the top note of the Tenor/Bass staff, matching the user's pencil circles. It introduces **cues**: the soloist's line in small traditional notation above the ACN staff in mm. 27–30, 34–36, 38–41 and 50–54. The user specified the opening (26-measure rest; cue over 27–30; tenor only over 31–33); the later cue ranges follow the same pattern and await review. `pdf-reading.json` holds the token reading; `review.json` lists the choices and open questions (whether mm. 50–54 is the soloist, cue extent, the fermata on a rest in m. 75). The scratch builder is not in the repository. Tests: `tests/cues.test.mjs`.
+
+### Third PDF transcription: Rutter *Gloria* (Tenor), movement I
+
+Created 2026-12-06 in `acn-scores/Rutter - Gloria/` from `Rutter - Gloria - Abridged - Original.pdf` (22-page scan; page 8 is upside down). `output/gloria-tenor.acn.json` covers movement I, printed measures 1–268 in 3/4, numbered as printed, with a quarter-note beat. It has 242 notes and covers rehearsal numbers 1–12. The layout companion uses monochrome lines and pitch-based notes. `pdf-reading.json` and `review.json` are at the piece folder root. The render has been visually checked.
+
+Choices made: in divided tenor passages the lower note is used, following the pencil arrows in the marked-up copy. The ALL VOICES unison (m193–200) is sung an octave below the printed treble line.
+
+Not done: the pasted abridged ending (movement II bars 32–42, then movement III from about bar 133, with the choral "Ah/Amen"). It waits on the user's answers about measure numbering and about which note of the three-note T.B. chords the tenor sings. See `review.json`.
+
+### Go Where I Send Thee (Thomas), tenor, with cues from four parts
+
+Created 2026-12-06 in `acn-scores/Thomas - Go Where I Send Thee/` from `Thomas - Go Where I Send Thee - Original.pdf`. The source is a 14-page octavo scan; the last page is upside down, and red pen marks the edits.
+
+- **Score:** `output/go-where-i-send-thee-tenor.acn.json`, 80 measures, 200 notes, E-flat 3 to G-flat 4. Meters: 4/4, then 2/2 from m. 13, then 4/2 from m. 41. ACN beat: eighth note (D-060).
+- **Layout:** the companion layout has the cover, `multiMeasureRests`, `cueLeadInRests: 1` and `beatSpacing: 15`. The result is the cover, six music pages and the back cover.
+- **Records:** `pdf-reading.json` holds the token reading; `review.json` holds the choices and open questions.
+- **Tacet:** mm. 1–15 are one multi-measure rest and m. 16 is a full rest bar.
+- **Cues:** Bass mm. 17–18 and 61–62 (bass clef), Alto mm. 21–22, Soprano mm. 23–24, and Soprano & Alto chords mm. 59–60.
+- **Builder:** a scratch builder produced the score; it is not in the repository.
+- **Open questions for the user:**
+  - The m. 13 Allegro is hidden inside the multi-measure rest.
+  - The printed m. 78 tenor rhythm overfills the bar.
+  - Expression text is drawn at the start of its bar, not at its onset.
+
+The work was merged into `main` together with the `parenthesized-breaths` branch (parenthesized breaths, unnumbered pickups, page `scale`).

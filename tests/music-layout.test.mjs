@@ -316,7 +316,7 @@ test('a word shares one baseline within a staff unless a syllable is more than a
   assert.ok(pages[0].shapes.find(s => s.role === 'lyric' && s.text === 'sing').y < first.y, 'unrelated word keeps its closer baseline');
 });
 
-test('a syllable more than a minor third above the rest of its word takes its own height, level with its neighbors (No Small Wonder m22, m36)', () => {
+test('a syllable more than a minor third above the rest of its word, or a minor third by a leap, takes its own height, level with its neighbors (No Small Wonder m22, m36)', () => {
   const s = small([[[1, 52, 'won', 'begin'], [1, 60, 'der', 'end'], [1, 60, 'they'], [1, 59, 'bore']]]);
   const all = shapes(draw(s));
   const y = text => all.find(x => x.role === 'lyric' && x.text === text).y;
@@ -326,7 +326,16 @@ test('a syllable more than a minor third above the rest of its word takes its ow
   assert.ok(Math.abs(hyphen.y - (y('won') + y('der')) / 2) < 1e-6, 'hyphen sits midway between the syllables');
   const close = shapes(draw(small([[[1, 57, 'won', 'begin'], [1, 60, 'der', 'end'], [2, 60, 'they']]])));
   const yc = text => close.find(x => x.role === 'lyric' && x.text === text).y;
-  assert.equal(yc('won'), yc('der'), 'a spread of a minor third keeps one word baseline');
+  assert.ok(yc('won') > yc('der'), 'a leap of a minor third splits the word');
+  // Star Carol m6: Beth-lee (G3) leap a minor third down to hem (E3); Beth-lee rise together.
+  const leap = shapes(draw(small([[[1, 55, 'Beth', 'begin'], [1, 55, 'lee', 'middle'], [2, 52, 'hem', 'end']]])));
+  const yl = text => leap.find(x => x.role === 'lyric' && x.text === text).y;
+  assert.equal(yl('Beth'), yl('lee'), 'Beth and lee share a baseline');
+  assert.ok(yl('lee') < yl('hem'), 'Beth-lee rise above hem, under their own notes');
+  // A stepwise minor third keeps one baseline (Tallis 18-19, A3 B3 C4).
+  const step = shapes(draw(small([[[1, 57, 'for', 'begin'], [1, 59, 'ev', 'middle'], [2, 60, 'er', 'end']]])));
+  const ys = text => step.find(x => x.role === 'lyric' && x.text === text).y;
+  assert.ok(ys('for') === ys('ev') && ys('ev') === ys('er'), 'a stepwise minor third keeps one word baseline');
   const third = shapes(draw(small([[[1.5, 59, 'won', 'begin'], [0.5, 55, 'der', 'end'], [2, 57, 'the']]])));
   const yt = text => third.find(x => x.role === 'lyric' && x.text === text).y;
   assert.ok(yt('won') < yt('der'), 'a major third (B3 over G3) splits: "won" rises under its own note');
@@ -596,6 +605,41 @@ test('breaths end capsules, reserve space, and stay with their preceding notes a
   assert.throws(() => draw(rest), /breathAfter/);
 });
 
+test('parenthesized breaths enclose the comma in parentheses and reserve room for them', () => {
+  const s = small([[[2, 60, 'sing'], [2, 60, 'again']], [[4, 62, 'next']]]);
+  const events = s.part.measures.flatMap(m => m.events);
+  events[0].breathAfter = 'parenthesized';
+  const p = { ...settings, musicMeasuresPerSystem: 1, systems: 1 };
+  const shapes = draw(s, p)[0].shapes;
+  const comma = shapes.find(shape => shape.role === 'breath-mark');
+  const parens = shapes.filter(shape => shape.role === 'breath-paren');
+  assert.equal(comma.text, ',');
+  assert.deepEqual(parens.map(shape => shape.text), ['(', ')']);
+  assert.ok(parens.every(shape => shape.eventId === events[0].id && shape.fill === '#000000' && shape.size < comma.size));
+  assert.ok(parens[0].x < comma.x && comma.x < parens[1].x);
+  const inset = Math.max(p.capsuleHeight / 2, p.dotRadius + p.capsuleEndPadding);
+  const next = shapes.find(shape => isDot(shape) && shape.eventId === events[1].id);
+  assert.ok(parens[1].x + measureText(')', parens[1].size, parens[1].fontFamily) < next.x - inset, 'closing parenthesis clears the next capsule');
+  assert.equal(shapes.filter(shape => shape.role === 'capsule').length, 2, 'a parenthesized breath also ends its capsule');
+});
+
+test('a pickup measure counts toward numbering but shows no measure number', () => {
+  const s = small([[[1, null]], [[4, 60, 'one']], [[4, 62, 'two']]]);
+  const [pickup] = s.part.measures;
+  pickup.duration = { numerator: 1, denominator: 4 };
+  pickup.events[0].duration = { numerator: 1, denominator: 4 };
+  pickup.pickup = true;
+  const numbers = (p) => draw(s, p).flatMap(page => page.shapes).filter(shape => shape.role === 'measure-number').map(shape => shape.text);
+  assert.deepEqual(numbers({ ...settings, musicMeasuresPerSystem: 1 }), ['2', '3'], 'the pickup system is unnumbered; the next measure is 2');
+  assert.deepEqual(numbers({ ...settings, musicMeasuresPerSystem: 2 }), ['3']);
+  s.part.measures[1].pickup = true;
+  assert.throws(() => draw(s), /pickup/);
+  s.part.measures[1].pickup = undefined;
+  pickup.duration = { numerator: 1, denominator: 1 };
+  pickup.events[0].duration = { numerator: 1, denominator: 1 };
+  assert.throws(() => draw(s), /pickup/, 'a pickup must be shorter than its meter');
+});
+
 test('fermatas center over the containing capsule and follow its marked system segment', () => {
   const s = small([[[2, 60, 'hold'], [2, 60]], [[4, 60, 'on']]]);
   const held = s.part.measures[0].events[1];
@@ -747,8 +791,8 @@ test('hairpins validate musical spans and continue above the highest pitch acros
 });
 
 test('ties and slurs render as black upper arcs and continue across pages', () => {
-  const s = small([[[2, 60, 'sing'], [2, 60]], [[2, 64], [2, 62, 'on']]]);
-  s.part.spans = [{kind:'tie', from:'m1e1', to:'m1e2'}, {kind:'slur', from:'m1e1', to:'m2e2'}];
+  const s = small([[[1, 60, 'sing'], [1, 60, 'a'], [2, 60]], [[2, 64], [2, 62, 'on']]]);
+  s.part.spans = [{kind:'tie', from:'m1e2', to:'m1e3'}, {kind:'slur', from:'m1e1', to:'m2e2'}];
   const original = JSON.stringify(s);
   for (const noteColorMode of ['monochrome', 'pitch-based']) {
     const p = {...settings, noteColorMode, systems:1, musicMeasuresPerSystem:1};
@@ -1529,4 +1573,37 @@ test('an accent draws ">" just above its note\'s capsule, over its first dot, be
   assert.ok(fY(all) < fY(before) - 6, 'the dynamic on an accented note moves up above the accent');
   s.part.measures[1].events[0].accent = 'yes';
   assert.throws(() => draw(s), /accent must be a boolean/);
+});
+
+test('a same-pitch syllable of one word starting a new four-beat group gets a white divider (Star Carol mm. 67, 70 "Ma-ry")', () => {
+  const eight = events => { const s = small([events]); Object.assign(s.part.measures[0], { meter: { numerator: 8, denominator: 4 }, duration: rational(2) }); return s; };
+  const dividers = s => shapes(draw(s)).filter(x => x.role === 'syllable-divider');
+  const half = dividers(eight([[4, 62, 'Ma', 'begin'], [4, 62, 'ry', 'end']]));
+  assert.equal(half.length, 1);
+  assert.equal(half[0].color, '#ffffff');
+  assert.equal(dividers(eight([[3, 62, 'Ma', 'begin'], [5, 62, 'ry', 'end']])).length, 0, 'off the group boundary: no divider');
+  assert.equal(dividers(eight([[4, 62, 'Ma'], [4, 62, 'ry']])).length, 0, 'separate words keep the gray word divider');
+});
+
+test('a slur enclosing a tie and sharing an end note replaces the tie arc (Star Carol m. 70 "Ma-ry!" into m. 71)', () => {
+  const s = small([[[2, 62, 'Ma', 'begin'], [2, 62, 'ry', 'end']], [[1, 62], [3, null]]]);
+  s.part.spans = [{ kind: 'tie', from: 'm1e2', to: 'm2e1' }, { kind: 'slur', from: 'm1e1', to: 'm2e1' }];
+  const all = shapes(draw(s));
+  assert.equal(all.filter(x => x.role === 'slur').length, 1);
+  assert.equal(all.filter(x => x.role === 'tie').length, 0);
+  // Star Carol m. 6': the slur starts on the tied "glo" and runs on to "ry".
+  s.part.spans = [{ kind: 'tie', from: 'm1e1', to: 'm1e2' }, { kind: 'slur', from: 'm1e1', to: 'm2e1' }];
+  s.part.measures[0].events[1].lyrics = [];
+  const start = shapes(draw(s));
+  assert.equal(start.filter(x => x.role === 'tie').length, 0, 'a slur sharing the first note also covers the tie');
+});
+
+test('expression text stays clear of a dynamic that moved off the measure number (Go Where I Send Thee m. 75 "sub. p", "cresc.")', () => {
+  const s = small([[[4, 63, 'Born'], [4, 64, 'in']]]);
+  Object.assign(s.part.measures[0], { meter: { numerator: 8, denominator: 4 }, duration: rational(2) });
+  s.part.measures[0].directions = [{ kind: 'dynamic', onset: rational(0), text: 'sub. p' }, { kind: 'expression', onset: rational(1), text: 'cresc.' }];
+  const all = shapes(draw(s));
+  const box = t => { const w = measureText(t.text, t.size, t.fontFamily, t.bold ? 700 : 400), left = t.anchor === 'start' ? t.x : t.x - w / 2; return { left, right: left + w, top: t.y - t.size / 2, bottom: t.y + t.size / 2 }; };
+  const dynamic = box(all.find(x => x.role === 'dynamic')), text = box(all.find(x => x.role === 'expression'));
+  assert.ok(!(text.left < dynamic.right && text.right > dynamic.left && text.top < dynamic.bottom && text.bottom > dynamic.top), 'cresc. does not overlap sub. p');
 });

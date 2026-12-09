@@ -79,7 +79,8 @@ export function layoutBlankPage(p: LayoutSettings = defaultLayout, pageNumber = 
       shapes.push({ kind: 'line', x1: boundaryX, y1: top, x2: boundaryX, y2: top + staffHeight * scale, color: '#000000', width: p.barLineWidth, role: 'barline' });
       if (boundary < measures.length) boundaryX += measures[boundary].width;
     }
-    shapes.push({ kind: 'text', x: musicLeft + p.measureNumberInset, y: top - p.measureNumberGap, text: measures[0].label ?? String(measures[0].number), size: p.measureNumberSize, fontFamily: p.serifFont, role: 'measure-number' });
+    // An empty label (a pickup measure) leaves the system unnumbered.
+    if (measures[0].label !== '') shapes.push({ kind: 'text', x: musicLeft + p.measureNumberInset, y: top - p.measureNumberGap, text: measures[0].label ?? String(measures[0].number), size: p.measureNumberSize, fontFamily: p.serifFont, role: 'measure-number' });
     if (system !== 0 || !hasPitchIndex) continue;
     shapes.push({ kind: 'line', x1: p.margin, y1: top, x2: p.margin, y2: top + staffHeight, color: '#000000', width: p.barLineWidth });
     // Two staggered columns keep neighboring semitone labels distinct.
