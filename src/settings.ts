@@ -60,7 +60,7 @@ export const defaultLayout = {
   pitchLabelSize: 9,
   lyricSize: 14, lyricFontWeight: 500, lyricGap: 14, lyricBackgroundOpacity: 0.85, lyricContinuationMinLength: 28,
   /** Condense whole-measure rests to one dot and a count: only before the first sung note, or everywhere. */
-  condenseRests: 'opening' as 'opening' | 'all',
+  condenseRests: 'opening' as 'opening' | 'all' | 'multi',
   /** Draw each run of three or more such condensed rests as one traditional multi-measure rest. */
   multiMeasureRests: false,
   /** Print opening rest measures that cue another part as that part alone, without ACN staves. */
@@ -106,8 +106,8 @@ export function parseLayout(value: unknown, defaults: LayoutSettings = defaultLa
         throw new Error('Layout setting lineColorMode must be standard, monochrome, or pitch-based.');
       }
     } else if (key === 'condenseRests') {
-      if (!['opening', 'all'].includes(item as string)) {
-        throw new Error('Layout setting condenseRests must be opening or all.');
+      if (!['opening', 'all', 'multi'].includes(item as string)) {
+        throw new Error('Layout setting condenseRests must be opening, all, or multi.');
       }
     } else if (key === 'pitchIndexPages') {
       if (!['every', 'even', 'odd'].includes(item as string)) {

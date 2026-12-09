@@ -27,6 +27,8 @@ export interface ScoreEvent {
   breathAfter?: boolean;
   /** A hold on this note or rest, displayed above its capsule. */
   fermata?: boolean;
+  /** An accent (>) on this sung note, displayed above its first dot. */
+  accent?: boolean;
   onset: Rational;
   duration: Rational;
   pitch?: { midi: number; name: string; octave: number };
@@ -37,6 +39,8 @@ export interface Hairpin {
   kind: 'crescendo' | 'diminuendo';
   from: ScorePosition;
   to: ScorePosition;
+  /** A word qualifying the hairpin, printed above it, e.g. "molto". */
+  text?: string;
 }
 export interface ScoreSpan {
   kind: 'tie' | 'slur';
@@ -58,6 +62,14 @@ export interface ScoreMeasure {
   startRepeat: boolean;
   repeatCount?: number;
   endBarline: string;
+  /** Start a new system (stave) at this measure, as a MuseScore system break would. */
+  newSystem?: boolean;
+  /**
+   * Title of a section (e.g. a movement) beginning at this measure. It starts
+   * a new system with the title above it, and measure numbers restart from
+   * this measure's sourceNumber (or 1).
+   */
+  section?: string;
 }
 /** A spelled pitch for traditional cue notation (sounding pitch). */
 export interface CuePitch { step: 'C' | 'D' | 'E' | 'F' | 'G' | 'A' | 'B'; alter: -1 | 0 | 1; octave: number }
@@ -76,7 +88,7 @@ export interface CueMeasure { measure: number; keySignature: number; events: Cue
  * notation on a small stave above the ACN staff, to help with entrances.
  * Only the listed measures are shown; they are not sung by this part.
  */
-export interface Cue { name: string; clef: 'treble'; measures: CueMeasure[]; spans: ScoreSpan[] }
+export interface Cue { name: string; clef: 'treble' | 'bass'; measures: CueMeasure[]; spans: ScoreSpan[] }
 const steps = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 } as const;
 export const cueMidi = (p: CuePitch): number => 12 * (p.octave + 1) + steps[p.step] + p.alter;
 export interface AcnScore {

@@ -194,6 +194,8 @@ This file records decisions already made so future work does not repeatedly reop
 
 **Consequence:** Implemented as the common score-wide setting `multiMeasureRests` (default off, so Star Carol's confirmed per-measure capsules are unchanged). It merges runs of condensed whole-measure rests, keeps original measure numbering, and breaks runs at rehearsal marks, repeats, and special barlines.
 
+**Later (user, Rutter Gloria):** mm. 1–40 are one traditional tacet bar (“40”), even though rehearsal 1 falls at m. 21. Common rule: a rehearsal mark does not split the opening run of rests before the first sung note; later runs still split at rehearsal marks. Gloria uses `multiMeasureRests: true` score-wide (user's choice), so its later long rests are also multi-measure rests.
+
 ## D-033 — Word baselines split for wide spreads and staff breaks
 
 **Decision:** Syllables of one word share a baseline only within a staff, and only while no syllable is more than a minor third above the word's lowest. Higher syllables take their own height; a word broken across staffs is aligned separately on each staff.
@@ -240,3 +242,147 @@ This file records decisions already made so future work does not repeatedly reop
 **Later review (user):** Soloist staves are gray. The clef appears only on page 1. Key signatures are not drawn; accidentals replace them (approved from the assistant's recommendation). Page 1's three staves are spread apart, with extra bottom margin. Cued rests never connect to sung capsules (mm. 38, 41). Mm. 50–54 are labeled “Women”, not “Soloist”.
 
 **As the Dark Awaits the Dawn (user):** mm. 1–10 show only the Soprano/Alto line, with no ACN staves; the ACN index precedes m. 11. Implemented as the score-wide setting `openingCuesAlone`, so the choice of measures stays in `part.cues` and no measure-specific layout is needed.
+
+## D-039 — Explicit system breaks; Gloria cues
+
+**Decision:** At the user's request, Rutter Gloria starts a new stave at m. 193 ("All voices"). The user chose to allow explicit breaks rather than a common rule: a measure may carry the semantic flag `newSystem: true`, like a MuseScore system break. It is the only measure-specific layout field and is used only where the user asks.
+
+**Consequence:** AGENTS.md now names this exception. Packing stops before a `newSystem` measure; `musicMeasuresBelowFit`, the lone-final-measure rule, and multi-measure rests respect the break. Gloria also gained cue staves (Soprano mm. 105–111 and 129–149; Altos and Basses mm. 185–192, printed alto pitch), and cue slurs now clear the stems and beams beneath them (Gloria mm. 186–188).
+
+## D-040 — Half-height rest staves under cues
+
+**Decision:** At the user's request, an ACN staff below a cue stave whose measures are all rests is drawn at 50% of its usual height (Rutter Gloria mm. 185–192).
+
+**Consequence:** Each system has a vertical scale (1 or 0.5). It applies to pitch rows, barlines, rest dots and the system's height, so later staves move up. Dot and capsule sizes are unchanged; positions scale about a capsule's top edge, so it touches the same pitch line as on a full staff (user: the G3 rest's top at the G+3 line, as in m. 193). A staff carrying the pitch index is never compacted (implementation choice, since the index needs full rows). Two existing cue tests now use sung tenor measures to keep testing full-height cued staves.
+
+## D-041 — Bass-clef cue staves
+
+**Decision:** At the user's request, Rutter Gloria shows the basses at rehearsal 10 (mm. 203–206) on a bass-clef cue stave, with the last lyric ending in an ellipsis ("o, ...") because the cue stops mid-phrase.
+
+**Consequence:** `Cue.clef` may be `"bass"`; the engraver positions notes from the G2 bottom line and draws the F clef. The clef-only-on-the-first-cue-stave rule gains an implementation-choice exception: a stave whose clef differs from the previous cue stave's shows its clef. The ellipsis is lyric text, not a rendering rule.
+
+## D-042 — No condensed single rest measures in Gloria
+
+**Decision:** The user does not want any "× 3" rest measures in Rutter Gloria; each rest measure is drawn as a capsule with its three dots.
+
+**Consequence:** New `condenseRests` value `"multi"`: no rest measure is condensed to one dot and a count, but runs of three or more whole-measure rests anywhere still form multi-measure rests with `multiMeasureRests: true`. Gloria's layout uses it. `"opening"` and `"all"` are unchanged.
+
+## D-043 — Accents
+
+**Decision:** At the user's request, the three sung notes of Rutter Gloria mm. 219 and 221 carry the traditional ">" accent, as in the original.
+
+**Consequence:** New semantic flag `accent: true` on sung events, validated as a boolean. Rendered as a ">" just above the capsule over the note's first dot; a dynamic on that note rises above it. Geometry is provisional, and clearance against arcs and hairpins is not yet handled. Gloria encodes accents only where requested (`>` in its token format).
+
+## D-044 — Singer's text stays beneath a cue
+
+**Decision:** At the user's request, Rutter Gloria m. 205's "poco a poco cresc." sits just above the ACN staff's top line, between it and the bass cue, instead of above the cue.
+
+**Consequence:** Common rule: in a cued measure, the singer's expression and tempo words stay beneath the cue; the cue (with everything lifted above it) rises by one text row, plus the rehearsal-box lift when that measure has a rehearsal letter. Rehearsal letters, measure numbers, dynamics, hairpins and arcs still move above the cue. O Holy Night m. 27 "Begin Build" now also sits beneath its cue; its PDF has not been re-rendered.
+
+## D-045 — Gloria tenor divisi with cues and multi-measure rests
+
+**Decision:** At the user's request, Rutter Gloria shows Tenor 1 and Tenor 2 on one staff in mm. 224–227 and 231–232 (the measures where the printed tenor line divides), using the existing shared-grid divisi rendering.
+
+**Consequence:** The score now has two voices: Tenor 1 (upper notes) as the primary voice, and Tenor 2 (the earlier lower-note reading) as an additional voice, identical elsewhere. The ban on cues with additional voices is lifted. Multi-measure rests now work in divisi scores, merging only measures where every voice rests. Other divided passages (mm. 252–254) remain single-voice (lower note) until requested.
+
+## D-046 — Second system below a pitch index with a rehearsal letter moves down
+
+**Decision:** The user asked for the staff starting at Rutter Gloria m. 227 to move down: first so that *ff*, [11] and "227" don't cover its first note (F4), then so that [11] sits beside the *ff* rather than pushed up above it, and finally so that "227" and [11] sit the same distance above the top line as on any other staff.
+
+**Consequence:** These are common rules. On a page with a pitch index:
+- When the second system's first measure has a rehearsal letter, the system moves down until its opening marks need no lowering under the index time signature, so they keep their usual places.
+- A rehearsal box there steps right past a dynamic in its row instead of rising, so it can't rise back over the time signature.
+- Without a rehearsal letter, the Star Carol m. 6 lowering stays. The system moves down only if the lowered marks would cover the first note.
+- The lowering pass also catches a mark that straddles the previous staff's bottom line.
+
+Among the existing scores, Gloria page 5 (m. 227) and Tallis If Ye Love Me page 1 (m. 5, [A]) change. Star Carol is unchanged.
+
+## D-047 — Dynamic modifier words
+
+**Decision:** The user asked that Rutter Gloria m. 221's "più" move right and down to sit next to the measure number, with the *f* moved down and a little right to make room. The user then confirmed the style: "più f" stays together and is entirely in the same bold italic as any other dynamic.
+
+**Consequence:** Common rule: a dynamic whose text has a modifier word before its letters ("più f", "sub. p") draws the word in the same bold italic as the letters, just before them. The backing square is sized to the letters alone, so the letters keep the usual dynamic height. The previous square, sized to the whole text, lifted "più f" well above the staff. At a system start, the word and letters move together beside the measure number. Bracketed dynamics ("(f)") are unchanged. Affected: Gloria mm. 221 and 249. Go Where I Send Thee m. 75 ("sub. p") follows the same rule, but its layout file currently fails to load (unknown setting `cueLeadInRests`), so it wasn't rendered.
+
+## D-048 — Tempo and expression text keeps one height beside a rehearsal letter
+
+**Decision:** The user asked that "poco rall." (Rutter Gloria m. 244) and "a tempo" (m. 245, beside [12]) sit exactly the same distance above the top line as each other and as every other tempo marking in the score.
+
+**Consequence:** Common rule: in the row a rehearsal letter shares with tempo/expression text, only the letter's frame is lifted to clear the staff. The text keeps the usual height and no longer shares the letter's baseline. This replaces the earlier common-baseline rule (Star Carol A, "Refrain – all voices", is now 4 units lower). The opening tempo word printed above the page-1 pitch index (Gloria "Allegro vivace", Star Carol "Brightly") is a separate placement and is unchanged.
+
+## D-049 — Words qualifying a hairpin
+
+**Decision:** The user pointed out the missing "molto" above the crescendo hairpin in Rutter Gloria mm. 254–255.
+
+**Consequence:** Hairpins gain an optional `text` in the score model, validated as a non-empty string. The renderer centers it in plain italic just above the wedge of the hairpin's first system, with a white backing. It is placed after every pass that moves wedges, so it follows them. Gloria's `reading.py` HAIRPINS tuples accept an optional sixth element for it.
+
+## D-050 — Chained arcs sit side by side
+
+**Decision:** The user asked that the ties in Rutter Gloria mm. 255 to the end be shortened so they appear side by side, not staggered.
+
+**Consequence:** Common rule: an arc ending on a note that the next same-side arc starts from stops 3 units before that note's middle, and the next arc starts 3 units after it. They no longer overlap, so they stay on one row. Unchained arcs still span from the first dot to the last dot. Among existing scores, only Gloria changes: mm. 45–47 and mm. 255–261.
+
+## D-051 — Section titles and restarted numbering (Rutter Gloria Finale)
+
+**Decision:** The user asked for the Gloria's abridged ending to follow movement I. Movement I mm. 261–270 stay as they were. Then a new system carries the subtitle "Finale". It starts at printed bar 155 (rehearsal [32] Più mosso), with a traditional tacet through bar 162. ACN begins at bar 163 and runs through rehearsal [35] Più mosso, followed by a final tacet to the end at bar 265. The "Ah" chords are shown as Tenor 1 + Tenor 2 divisi for now; the user will revise some of them.
+
+**Consequence:** Measures gain an optional `section` title, validated as a one-line non-empty string. A section measure begins a new system with a centered bold title above it. Displayed numbering restarts from its `sourceNumber`, so the Finale shows the printed bar numbers 155–265. ACN `number` stays unique and increasing (269–379 in Gloria). Multi-measure rests do not cross a section. The user then asked that mm. 261–268 not be stretched to the full width, so the last system before a section keeps its natural width, like a final system.
+
+## D-052 — Narrower multi-measure rests
+
+**Decision:** The user asked to squeeze the page before mm. 261–262 so they would not start a new page, and said the tacet measures could be much narrower.
+
+**Consequence:** Common rule: a multi-measure rest bar is 60 units long instead of 120. Gloria reflows. The opening 40-bar tacet and every later rest bar are narrower, and mm. 261–262 now end the m. 255 staff in the middle of page 6. The `NEW_SYSTEM` break at m. 261, added in D-051, was removed. A rest whose rehearsal letter and text would run into a dynamic opening the next measure on its staff widens just enough to clear it (Finale m. 155). O Holy Night and No Small Wonder keep their staff breaks; only their rest bars are narrower. The user then asked that every multi-measure rest sit on the A+ row, centered vertically, instead of on the preceding sung note's row. Its end strokes were then shortened from two capsule heights to 1.4, 70% of the original (user); the count stays where it was.
+
+## D-053 — No lone measure before a forced break; fuller pages spread out
+
+**Decision:** The user objected to m. 192 standing alone on a staff before the m. 193 break. They asked for m. 177 to be squeezed onto the previous page so that the 7-bar rest through m. 192 share one staff. They then asked that pages which cannot hold another staff spread their staves instead of leaving blank space at the bottom.
+
+**Consequence:** Two common rules.
+- Before a `newSystem` or section measure, a lone remaining measure is avoided by moving the next staff's first measure back onto the previous staff, which may squeeze its measures up to 10%. A rest bar's widening only removes a measure when the widening itself overfills a staff.
+- The sparse-page rule now applies to any page before the last with fewer than `systems` staves, not just pages of three or fewer.
+
+Effects:
+- Gloria loses a staff. Page 5 again opens at m. 221, with [11] at m. 227 on its second staff. Page 6 opens with the Finale, and the music ends on page 7.
+- Gloria pages 1–3, As the Dark Awaits the Dawn page 2 and O Holy Night page 3 spread their staves.
+- No other score's pagination changes.
+
+## D-054 — Multi-measure rests as soft breaks; measure numbers beneath cues
+
+**Decision:** The user asked for page 3's first staff to be squeezed, especially the rest measures 138–140, to take m. 142. Then m. 149 could join the second staff and the 11-bar rest could start the third. They also asked that measure numbers over cued measures stay directly above the ACN staff. Where a number meets a cue word, the first cue note and word move right (for example "Lau-" at m. 129), without adding space between the cue and the ACN staff.
+
+**Consequence:** Common rules:
+- The lone-measure rule of D-053 also treats a multi-measure rest as a break.
+- When a staff must be squeezed, its whole-measure rests give up width first.
+- Measure numbers are no longer lifted above cues. A cue that opens a staff starts its first word right of the number.
+
+A general squeeze of rest measures during packing was tried and rejected: even at 5% it reflowed page 2. Effects:
+- Gloria page 3 now has the staves 136–142, 143–149 and 150 (the 11-bar rest)–167.
+- In the Finale, [33] m. 179, [34] m. 203 and [35] m. 220 now begin staves.
+- O Holy Night and No Small Wonder keep their staff breaks.
+
+## D-055 — Nothing of the ACN staff above a cue
+
+**Decision:** The user asked that the *f* at Rutter Gloria m. 131 move into m. 130, just left of the sung "Lau" note, and that the m. 133 slur go below its capsule. In general nothing from the ACN staff should float above the cue stave.
+
+**Consequence:** Common rules for cued measures:
+- A dynamic on a note sits just left of that note's capsule, level with it, but only when its usual place above the note would meet the cue. The user pointed out that m. 141 *mf* has room above its note.
+- Ties and slurs touching a cued measure curve below the capsules. They use the lower-arc mechanism; only divisi scores feed it back into lyric placement so far.
+
+Gloria m. 131 and the ties at mm. 132–137 change. Boxed rehearsal numbers ([5], [7], [9], [10]) may stay above the cue (user). At the user's request they sit a little farther above the cue's top line than their usual distance above an ACN staff (6 units more), and step right of the cue's part name. No other score has marks over a cue.
+
+## D-056 — Rests after a multi-measure rest
+
+**Decision:** The user asked that the rest capsule after the 7-bar rest at Gloria m. 178 (mm. 185–192) sit on the multi-measure rest's A+ row. Of the other places where this would apply, they chose mm. 105–107 but not mm. 129–130, because those begin a new staff. Layout rules stay common to all scores. Other scores are simply not re-rendered until the user goes back to edit them (user).
+
+**Consequence:** Common rule: whole-measure rests after a multi-measure rest take its A+ row until singing resumes. Any of them that land on a later staff go back to the last sung note's row after pagination. Partial-measure rests are unaffected. O Holy Night mm. 27–29 also follow this rule when that score is next rendered.
+
+## D-057 — Arcs hug the notes over shorter arcs; hairpins meet slightly higher dynamics
+
+**Decision:** The user asked for the large slur in Rutter Gloria mm. 194–196 to sit closer to the notes. They also pointed out the missing diminuendo over "am." in m. 199, and asked that it be level with the *mp* it points to.
+
+**Consequence:** Common rules:
+- An arc that must clear a shorter arc rises only as far as its own curve meets that arc's curve. Before, it rose as if its whole span were as low as its lowest end. This changed one arc on Gloria page 4, two in the Finale (mm. 199–201), and two in Star Carol.
+- A hairpin rises level with a dynamic at its end that stands up to 12 units higher, unless it pairs with a neighboring hairpin. Bogoroditse Devo m. 12's *pp*, raised far over a slur, still leaves its hairpin low.
+
+Affected hairpins: Gloria mm. 199, 211, 250–251 and 254; No Small Wonder page 2; Bogoroditse Devo page 2 (two hairpins). Only the Gloria was re-rendered. Gloria's `reading.py` gains the m. 199 diminuendo. This answers the earlier numbering question by following the printed numbers within the new section. Gloria's `reading.py` adds `NEW_SYSTEM` m261 so that the end of movement I keeps its earlier staff breaks.
+

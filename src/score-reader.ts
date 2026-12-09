@@ -35,6 +35,7 @@ export function parseScore(value: unknown): AcnScore {
       ids.add(e.id);
       requireValue(e.breathAfter === undefined || (e.kind === 'note' && typeof e.breathAfter === 'boolean'), `event ${e.id}: breathAfter must be a boolean on a sung note`);
       requireValue(e.fermata === undefined || typeof e.fermata === 'boolean', `event ${e.id}: fermata must be a boolean`);
+      requireValue(e.accent === undefined || (e.kind === 'note' && typeof e.accent === 'boolean'), `event ${e.id}: accent must be a boolean on a sung note`);
       fraction(e.onset, `event ${e.id} onset`);
       fraction(e.duration, `event ${e.id} duration`, true);
       requireValue(equalTime(e.onset, cursor), `event ${e.id} overlaps or leaves a gap`);
@@ -47,6 +48,8 @@ export function parseScore(value: unknown): AcnScore {
     }
     requireValue(equalTime(cursor, m.duration), `measure ${m.number} events do not fill its duration`);
     requireValue(typeof m.startRepeat === 'boolean' && ['normal', 'end', 'double'].includes(m.endBarline), `measure ${m.number} barline`);
+    requireValue(m.newSystem === undefined || typeof m.newSystem === 'boolean', `measure ${m.number} newSystem must be true or false`);
+    requireValue(m.section === undefined || (typeof m.section === 'string' && m.section.trim() !== '' && !/[\r\n]/.test(m.section)), `measure ${m.number} section must be a one-line title`);
     requireValue(m.repeatCount === undefined || m.repeatCount === 2, 'only two-pass repeats are currently rendered');
     requireValue(Array.isArray(m.directions), `measure ${m.number} directions`);
     for (const d of m.directions) {
@@ -92,17 +95,17 @@ export function parseScore(value: unknown): AcnScore {
     for (const h of score.part.hairpins) {
       requireValue(h && ['crescendo', 'diminuendo'].includes(h.kind), 'invalid hairpin kind');
       requireValue(compareTime(absolute(h.from), absolute(h.to)) < 0, 'hairpin must have positive duration');
+      requireValue(h.text === undefined || (typeof h.text === 'string' && h.text.trim() !== ''), 'hairpin text must be a non-empty string');
     }
   }
   if (score.part.cues !== undefined) {
     requireValue(Array.isArray(score.part.cues), 'cues must be an array');
-    requireValue(!score.part.additionalVoices?.length, 'cues are not yet supported together with additional voices');
     const shown = new Set<number>();
     // Traditional note values the cue engraver draws: plain and single-dotted
     // whole through sixteenth (as whole-note fractions).
     const values = new Set(['1/1', '1/2', '1/4', '1/8', '1/16', '3/2', '3/4', '3/8', '3/16']);
     for (const cue of score.part.cues) {
-      requireValue(cue && typeof cue.name === 'string' && cue.clef === 'treble' && Array.isArray(cue.measures) && cue.measures.length > 0 && Array.isArray(cue.spans), 'cue must have a name, a treble clef, measures, and spans');
+      requireValue(cue && typeof cue.name === 'string' && ['treble', 'bass'].includes(cue.clef) && Array.isArray(cue.measures) && cue.measures.length > 0 && Array.isArray(cue.spans), 'cue must have a name, a treble or bass clef, measures, and spans');
       const cueIds = new Map<string, { kind: string; midi?: number; index: number }>();
       let previous = 0;
       for (const cm of cue.measures) {

@@ -30,6 +30,12 @@ function scoreWithCue(rests, cueMeasures, events = defaultCue) {
     measures: cueMeasures.map(m => ({ measure: m, keySignature: 0, events: events(m) })) }];
   return s;
 }
+/** Make every tenor measure sung, so cued staves keep their full height. */
+function sungThroughout(s) {
+  for (const m of s.part.measures) if (m.events.every(e => e.kind === 'rest'))
+    m.events = [{ id: `t${m.number}`, kind: 'note', onset: rational(0), duration: rational(1), lyrics: [{ verse: 1, text: 'la', syllabic: 'single' }], pitch: { midi: 55, name: 'G', octave: 3 } }];
+  return s;
+}
 function defaultCue(m) {
   return ['G', 'A', 'D', 'G'].map((step, b) => ({ id: `c${m}-${b}`, kind: 'note', onset: rational(b, 4), duration: rational(1, 4),
     pitch: { step, alter: 0, octave: 4 }, lyrics: [{ verse: 1, text: 'oh', syllabic: 'single' }] }));
@@ -121,7 +127,7 @@ test('a condensed rest is centered in its measure even when a new meter widens i
   assert.ok(Math.abs(center - (left + right) / 2) < 1, `capsule ${center}, measure ${left}-${right}`);
 });
 
-test('measure numbers over a cue move above it; the cue keeps traditional accidentals', () => {
+test('measure numbers stay just above the ACN staff, below a cue (user, Rutter Gloria mm. 129, 143); the cue keeps traditional accidentals', () => {
   const s = scoreWithCue(2, [1], m => [
     { id: `a${m}`, kind: 'note', onset: rational(0), duration: rational(1, 4), pitch: { step: 'F', alter: 1, octave: 4 }, lyrics: [] },
     { id: `b${m}`, kind: 'note', onset: rational(1, 4), duration: rational(1, 4), pitch: { step: 'F', alter: 1, octave: 4 }, lyrics: [] },
@@ -131,8 +137,10 @@ test('measure numbers over a cue move above it; the cue keeps traditional accide
   const shapes = all(layoutMusic(s, settings, measureText));
   assert.equal(shapes.filter(x => x.role === 'cue-accidental').length, 2, 'sharp once, then a natural; the repeated F+ needs none');
   const number = shapes.find(x => x.role === 'measure-number');
-  const staff = Math.min(...shapes.filter(x => x.role === 'cue-staff').map(x => x.y1));
-  assert.ok(number.y < staff - 4 * cueSpace / 2, 'the measure number is above the cue staff');
+  const cueBottom = Math.max(...shapes.filter(x => x.role === 'cue-staff').map(x => x.y1));
+  const acnTop = Math.min(...shapes.filter(x => x.role === 'barline').map(x => Math.min(x.y1, x.y2)));
+  assert.equal(number.y, acnTop - settings.measureNumberGap, 'the measure number keeps its usual place above the ACN staff');
+  assert.ok(number.y - settings.measureNumberSize / 2 > cueBottom, 'the cue stave sits above the measure number');
   const keyed = structuredClone(s);
   keyed.part.cues[0].measures[0].keySignature = 1;
   const k = all(layoutMusic(keyed, settings, measureText));
@@ -141,7 +149,7 @@ test('measure numbers over a cue move above it; the cue keeps traditional accide
 });
 
 test('only the first cue stave in the score shows a clef; no stave shows a key signature', () => {
-  const s = scoreWithCue(24, Array.from({ length: 24 }, (_, i) => i + 1));
+  const s = sungThroughout(scoreWithCue(24, Array.from({ length: 24 }, (_, i) => i + 1)));
   for (const m of s.part.cues[0].measures) m.keySignature = 2;
   const pages = layoutMusic(s, settings, measureText);
   assert.ok(pages.length > 1, 'spans more than one page');
@@ -196,7 +204,7 @@ test('openingCuesAlone prints opening cue measures without ACN staves, then the 
 });
 
 test('a page with three or fewer staves spreads them down the page with extra bottom room; fuller and last pages do not', () => {
-  const s = scoreWithCue(24, Array.from({ length: 24 }, (_, i) => i + 1));
+  const s = sungThroughout(scoreWithCue(24, Array.from({ length: 24 }, (_, i) => i + 1)));
   const tops = page => [...new Set(page.shapes.filter(x => x.role === 'measure-number').map(x => x.y))];
   const gaps = list => list.slice(1).map((y, i) => y - list[i]);
   // A cue on every staff leaves room for only three staves on a page.
@@ -209,4 +217,156 @@ test('a page with three or fewer staves spreads them down the page with extra bo
   assert.ok(staffBottom <= settings.height - settings.margin - 48, 'keeps extra room above the margin');
   assert.ok(staffBottom > settings.height - settings.margin - 88, 'fills the page');
   if (last.length > 1) assert.ok(gaps(last)[0] < sparse[0] + 1e-6, 'the last page is not spread');
+});
+
+test('a cue slur clears the beam of the eighths beneath it (Rutter Gloria mm. 186-188)', () => {
+  const note = (id, onset, duration, step, alter = 0, octave = 4) => ({ id, kind: 'note', onset: rational(...onset), duration: rational(...duration),
+    pitch: { step, alter, octave }, lyrics: [] });
+  const rest = (id, onset, duration) => ({ id, kind: 'rest', onset: rational(...onset), duration: rational(...duration), lyrics: [] });
+  const bars = {
+    1: [rest('r1', [0], [3, 4]), note('a', [3, 4], [1, 4], 'G')],
+    2: [note('b', [0], [1, 8], 'G'), note('c', [1, 8], [1, 8], 'F'), note('d', [1, 4], [1, 8], 'B', -1), note('e', [3, 8], [1, 8], 'G'),
+      note('f', [1, 2], [1, 4], 'C', 0, 5), rest('r2', [3, 4], [1, 4])],
+  };
+  const s = scoreWithCue(2, [1, 2], m => bars[m]);
+  s.part.cues[0].spans = [{ kind: 'slur', from: 'a', to: 'f' }];
+  const shapes = all(layoutMusic(s, settings, measureText));
+  const numbers = d => d.match(/-?\d+(?:\.\d+)?/g).map(Number);
+  const beam = shapes.find(x => x.role === 'cue-beam'), slur = shapes.find(x => x.role === 'cue-slur');
+  const bx = numbers(beam.d).filter((_, i) => i % 2 === 0), by = numbers(beam.d).filter((_, i) => i % 2 === 1);
+  const [xa, ya, cx, cy, xb, yb] = numbers(slur.d);
+  // Height of the slur's quadratic curve at x, solved for its parameter t.
+  const curveY = x => { let lo = 0, hi = 1; for (let k = 0; k < 40; k++) { const t = (lo + hi) / 2;
+    ((1 - t) ** 2 * xa + 2 * t * (1 - t) * cx + t * t * xb) < x ? lo = t : hi = t; } const t = lo; return (1 - t) ** 2 * ya + 2 * t * (1 - t) * cy + t * t * yb; };
+  for (const x of [Math.min(...bx), Math.max(...bx)]) assert.ok(curveY(x) < Math.min(...by), `slur at x=${x} must pass above the beam`);
+});
+
+test('an all-rest ACN staff under a cue is half height; a staff with singing or the pitch index keeps full height (Rutter Gloria mm. 185-192)', () => {
+  // Measures 1-2 carry the index; 3-4 are cued rests on a later staff; 5 is sung.
+  const s = scoreWithCue(4, [3, 4]);
+  s.part.measures[2].newSystem = true;
+  s.part.measures[4].newSystem = true;
+  const all = layoutMusic(s, { ...settings, condenseRests: 'all' }, measureText).flatMap(p => p.shapes);
+  const staffHeight = 20 * settings.semitoneStep;
+  const barlines = all.filter(x => x.role === 'barline').map(x => Math.round(Math.abs(x.y2 - x.y1)));
+  assert.ok(barlines.includes(staffHeight) && barlines.includes(staffHeight / 2), `full and half-height barlines (${[...new Set(barlines)]})`);
+  const restY = all.filter(x => /^rest-dot/.test(x.role ?? '') && x.eventId === 't3').map(x => x.y);
+  const cueBottom = Math.max(...all.filter(x => x.role === 'cue-staff').map(x => x.y1));
+  const compactBars = all.filter(x => x.role === 'barline' && Math.round(Math.abs(x.y2 - x.y1)) === staffHeight / 2);
+  const top = Math.min(...compactBars.map(x => Math.min(x.y1, x.y2)));
+  assert.ok(top > cueBottom, 'the compact staff sits below its cue');
+  assert.equal(restY.length, 4, 'a cued rest measure keeps its rest dots');
+  for (const y of restY) assert.ok(y > top && y < top + staffHeight / 2, 'rest dots lie within the compact staff');
+  // The rests sit on the G3 row (first sung pitch); a capsule's top edge touches
+  // the G+3 line, 12 semitones below the top line, as on a full staff.
+  const gSharpLine = top + 12 * settings.semitoneStep / 2;
+  for (const y of restY) assert.ok(Math.abs(y - settings.capsuleHeight / 2 - gSharpLine) < 1e-6, 'capsule top on the G+3 line, size unchanged');
+  const firstNumber = all.filter(x => x.role === 'measure-number').map(x => [x.text, x.y]);
+  const yOf = n => firstNumber.find(([t]) => t === n)[1];
+  assert.ok(yOf('5') - yOf('3') < settings.systemStep, 'the staff after a compact one moves up');
+  // With singing in the cued staff, it keeps its full height.
+  const sung = layoutMusic(sungThroughout(structuredClone(s)), settings, measureText).flatMap(p => p.shapes);
+  assert.ok(!sung.some(x => x.role === 'barline' && Math.round(Math.abs(x.y2 - x.y1)) === staffHeight / 2), 'no compact staff when the tenor sings');
+});
+
+test('a bass-clef cue places notes from the G2 bottom line, and a change of clef shows the new clef (Rutter Gloria m. 203)', () => {
+  const s = scoreWithCue(5, [1]);
+  const bassNote = (id, onset, step, octave) => ({ id, kind: 'note', onset: rational(onset, 4), duration: rational(1, 4), pitch: { step, alter: 0, octave }, lyrics: [] });
+  s.part.cues.push({ name: 'Basses', clef: 'bass', spans: [], measures: [{ measure: 3, keySignature: 0,
+    events: [bassNote('b1', 0, 'G', 2), bassNote('b2', 1, 'F', 3), bassNote('b3', 2, 'A', 3), bassNote('b4', 3, 'D', 3)] }] });
+  s.part.cues.push({ name: 'Women', clef: 'treble', spans: [], measures: [{ measure: 5, keySignature: 0, events: defaultCue(5) }] });
+  const shapes = all(layoutMusic(parseScore(s), settings, measureText));
+  assert.equal(shapes.filter(x => x.role === 'cue-clef').length, 3, 'treble, then bass (a change), then treble again (a change)');
+  const numbers = d => d.match(/-?\d+(?:\.\d+)?/g).map(Number);
+  const headY = id => { const ys = numbers(shapes.find(x => x.role === 'cue-note' && x.eventId === id).d).filter((_, i) => i % 2 === 1); return (Math.min(...ys) + Math.max(...ys)) / 2; };
+  // The bass staff is the one holding b1; its lines from the bottom are G2 B2 D3 F3 A3.
+  const lines = [...new Set(shapes.filter(x => x.role === 'cue-staff').map(x => x.y1))].sort((a, b) => b - a);
+  const staff = lines.filter(y => Math.abs(y - headY('b1')) < 25).slice(0, 5);
+  for (const [id, line] of [['b1', 0], ['b4', 2], ['b2', 3], ['b3', 4]]) assert.ok(Math.abs(headY(id) - staff[line]) < 0.6, `${id} on line ${line + 1}`);
+  assert.throws(() => parseScore({ ...s, part: { ...s.part, cues: [{ ...s.part.cues[0], clef: 'alto' }] } }), /treble or bass clef/);
+});
+
+test("the singer's expression text in a cued measure stays between the ACN staff and the cue; rehearsal letters still go above (Rutter Gloria m. 205)", () => {
+  const s = scoreWithCue(4, [2, 3]);
+  s.part.measures[1].directions = [{ kind: 'rehearsal', onset: rational(0), text: 'A' }];
+  s.part.measures[2].directions = [{ kind: 'expression', onset: rational(0), text: 'poco a poco cresc.' }];
+  const shapes = all(layoutMusic(s, settings, measureText));
+  const text = shapes.find(x => x.role === 'expression'), letter = shapes.find(x => x.role === 'rehearsal');
+  const cueLines = shapes.filter(x => x.role === 'cue-staff').map(x => x.y1);
+  const cueLyricBottom = Math.max(...shapes.filter(x => x.role === 'cue-lyric').map(x => x.y)) + 9 / 2;
+  const staffTop = Math.min(...shapes.filter(x => x.role === 'barline').map(x => Math.min(x.y1, x.y2)));
+  assert.ok(text.y > cueLyricBottom + 7 && text.y < staffTop, `expression (${text.y}) lies between the cue lyrics (${cueLyricBottom}) and the staff top (${staffTop})`);
+  assert.ok(letter.y < Math.min(...cueLines), 'the rehearsal letter moves above the cue stave');
+});
+
+test('divisi voices work with cues and multi-measure rests where every voice rests (Rutter Gloria mm. 224-227)', () => {
+  // Rests in mm. 1-5, a cue over m. 5, singing in m. 6 where the second voice divides lower.
+  const s = scoreWithCue(5, [5]);
+  const second = structuredClone(s.part.measures).map(m => ({ ...m, events: m.events.map(e => ({ ...e, id: `v2-${e.id}` })) }));
+  for (const e of second[5].events) e.pitch = { midi: 52, name: 'E', octave: 3 };
+  s.part.additionalVoices = [{ voice: 2, name: 'Tenor 2', measures: second, spans: [] }];
+  const shapes = all(layoutMusic(parseScore(s), { ...settings, condenseRests: 'multi', multiMeasureRests: true }, measureText));
+  assert.deepEqual(shapes.filter(x => x.role === 'multi-rest-count').map(x => x.text), ['4'], 'mm. 1-4 merge once; the cued m. 5 keeps its dots');
+  assert.equal(shapes.filter(x => x.role === 'cue-staff').length, 5, 'one cue stave, drawn once');
+  const pitches = new Set(shapes.filter(x => /^sung-dot/.test(x.role ?? '')).map(x => Math.round(x.y)));
+  assert.equal(pitches.size, 2, 'both divided pitches are drawn');
+  // A measure where only one voice rests never merges.
+  second[2].events = [{ id: 'v2-sing', kind: 'note', onset: rational(0), duration: rational(1), lyrics: [], pitch: { midi: 55, name: 'G', octave: 3 } }];
+  const split = all(layoutMusic(parseScore(s), { ...settings, condenseRests: 'multi', multiMeasureRests: true }, measureText));
+  assert.equal(split.filter(x => x.role === 'multi-rest-count').length, 0, 'runs broken by one voice singing stay as measures');
+});
+
+test('a cue word beside the staff\'s measure number moves right with its note; the cue does not rise (user, Rutter Gloria m. 129 "Lau-")', () => {
+  const words = m => [
+    { id: `a${m}`, kind: 'note', onset: rational(0), duration: rational(1, 2), pitch: { step: 'C', alter: 0, octave: 5 }, lyrics: [{ verse: 1, text: 'Laudamus', syllabic: 'single' }] },
+    { id: `b${m}`, kind: 'note', onset: rational(1, 2), duration: rational(1, 2), pitch: { step: 'A', alter: 0, octave: 4 }, lyrics: [{ verse: 1, text: 'te', syllabic: 'single' }] },
+  ];
+  const plain = all(layoutMusic(scoreWithCue(2, [1], m => words(m).map(e => ({ ...e, lyrics: [] }))), settings, measureText));
+  const shapes = all(layoutMusic(scoreWithCue(2, [1], words), settings, measureText));
+  const number = shapes.find(x => x.role === 'measure-number');
+  const numberRight = number.x + (number.anchor === 'middle' ? 0.5 : 1) * measureText(number.text, number.size, number.fontFamily);
+  const word = shapes.find(x => x.role === 'cue-lyric' && x.text === 'Laudamus');
+  assert.ok(word.x - measureText(word.text, word.size, word.fontFamily) / 2 > numberRight, 'the word starts right of the number');
+  const head = shapes.find(x => x.role === 'cue-note' && x.eventId === 'a1'), plainHead = plain.find(x => x.role === 'cue-note' && x.eventId === 'a1');
+  assert.notEqual(head.d, plainHead.d, 'its note moves with it');
+  const staffTop = list => Math.min(...list.filter(x => x.role === 'cue-staff').map(x => x.y1));
+  assert.equal(staffTop(shapes), staffTop(plain), 'the cue stays at its usual height');
+});
+
+test('nothing of the ACN staff rises above a cue: a dynamic that would meet the cue sits just left of its note, level with it; one with room stays above; arcs curve below (user, Rutter Gloria mm. 131, 133, 141)', () => {
+  const draw = midi => {
+    const s = scoreWithCue(2, [3]);
+    const m = s.part.measures[2];
+    for (const e of m.events) e.pitch = { ...e.pitch, midi };
+    m.directions = [{ kind: 'dynamic', text: 'f', onset: rational(0) }];
+    s.part.spans = [{ kind: 'tie', from: m.events[0].id, to: m.events[1].id }];
+    const shapes = all(layoutMusic(s, settings, measureText));
+    return { shapes, dots: shapes.filter(x => /^sung-dot/.test(x.role ?? '') && x.eventId === m.events[0].id), f: shapes.find(x => x.role === 'dynamic'),
+      cueBottom: Math.max(...shapes.filter(x => x.role === 'cue-staff').map(x => x.y1)) };
+  };
+  const high = draw(68);
+  assert.ok(Math.abs(high.f.y - high.dots[0].y) < 1e-6, 'a high note\'s f is level with it');
+  assert.ok(high.f.x < high.dots[0].x - settings.capsuleHeight / 2, 'and left of the capsule');
+  const low = draw(60);
+  assert.ok(Math.abs(low.f.x - low.dots[0].x) < 1e-6 && low.f.y < low.dots[0].y - settings.capsuleHeight, 'a lower note keeps its f above it, as usual');
+  for (const { shapes, dots, f, cueBottom } of [high, low]) {
+    const tie = shapes.find(x => x.role === 'tie');
+    const ys = tie.d.match(/-?\d*\.?\d+/g).map(Number).filter((_, i) => i % 2 === 1);
+    assert.ok(Math.min(...ys) > dots[0].y, 'the tie curves below the note');
+    assert.ok(Math.min(f.y - 11, ...ys) > cueBottom, 'everything stays below the cue stave');
+  }
+});
+
+test('a rehearsal box over a cue sits a little farther above the cue stave than above an ACN staff, right of the part name (user, Rutter Gloria [5], [9], [10])', () => {
+  const s = scoreWithCue(2, [3]);
+  s.part.measures[2].directions = [{ kind: 'rehearsal', text: '5', onset: rational(0) }];
+  const shapes = all(layoutMusic(s, settings, measureText));
+  const frame = shapes.find(x => x.role === 'rehearsal-box');
+  const cueTop = Math.min(...shapes.filter(x => x.role === 'cue-staff').map(x => x.y1));
+  const plain = all(layoutMusic((() => { const t = scoreWithCue(2, []); t.part.measures[2].directions = [{ kind: 'rehearsal', text: '5', onset: rational(0) }]; return t; })(), settings, measureText));
+  const plainFrame = plain.find(x => x.role === 'rehearsal-box');
+  const plainTop = Math.min(...plain.filter(x => x.role === 'barline').map(x => Math.min(x.y1, x.y2)));
+  assert.ok(Math.abs((cueTop - (frame.y + frame.height)) - (plainTop - (plainFrame.y + plainFrame.height) + 6)) < 1e-6, '6 units more than its usual gap');
+  const label = shapes.find(x => x.role === 'cue-label');
+  assert.ok(frame.x > label.x + measureText(label.text, label.size, label.fontFamily), 'the box is right of the part name');
 });

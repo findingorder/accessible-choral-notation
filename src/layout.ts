@@ -8,7 +8,9 @@ export type Shape = (
   | { kind: 'text'; x: number; y: number; text: string; size: number; fontFamily?: string; anchor?: 'start' | 'middle' | 'end'; italic?: boolean; bold?: boolean; fontWeight?: number; fill?: string }
   | { kind: 'path'; d: string; fill: string }
   | { kind: 'image'; x: number; y: number; width: number; height: number; href: string }
-) & { role?: string; eventId?: string; hairpinId?: string; measureNumber?: number };
+) & { role?: string; eventId?: string; hairpinId?: string; measureNumber?: number; lowered?: boolean; dynamicId?: string;
+  /** Layout only: where a dynamic's letters go if it meets a cue stave (beside its note). */
+  beside?: { id: string; x: number; y: number } };
 
 export interface PageScene {
   width: number;
@@ -25,7 +27,7 @@ export const blankPageDefaults = defaultLayout;
 /** Page numbers sit in the top margin; provisional geometry. */
 const pageNumberY = 28, pageNumberSize = 14;
 
-export interface SystemPlan { top?: number; right?: number; measures: { number: number; label?: string; width: number }[] }
+export interface SystemPlan { top?: number; right?: number; /** Vertical scale of this staff (default 1). */ scale?: number; measures: { number: number; label?: string; width: number }[] }
 
 /** Page 1 is printed on a left-hand page, so later even pages fall on the
  * right and odd pages on the left: number each page at its outer corner. */
@@ -60,11 +62,12 @@ export function layoutBlankPage(p: LayoutSettings = defaultLayout, pageNumber = 
   const staffHeight = (tenorRange.high - tenorRange.low) * p.semitoneStep;
   for (let system = 0; system < (plans?.length ?? p.systems); system++) {
     const top = plans?.[system].top ?? pageTop + system * p.systemStep;
+    const scale = plans?.[system].scale ?? 1;
     if (system === 0 && hasPitchIndex) {
       shapes.push({ kind: 'rect', x: p.margin, y: top, width: p.guideWidth, height: staffHeight, fill: '#bfbfbf' });
     }
     for (let pitch = tenorRange.low; pitch <= tenorRange.high; pitch++) {
-      const y = top + (tenorRange.high - pitch) * p.semitoneStep;
+      const y = top + (tenorRange.high - pitch) * p.semitoneStep * scale;
       const color = lineColor(pitch, p.lineColorMode, p.noteColorMode);
       if (color) shapes.push({ kind: 'line', x1: p.margin, y1: y, x2: plans?.[system].right ?? p.width - p.margin, y2: y, color, width: p.staffLineWidth });
     }
@@ -73,7 +76,7 @@ export function layoutBlankPage(p: LayoutSettings = defaultLayout, pageNumber = 
     const measures: SystemPlan["measures"] = plans?.[system].measures ?? Array.from({ length: p.measuresPerSystem }, (_, i) => ({ number: ((pageNumber - 1) * p.systems + system) * p.measuresPerSystem + i + 1, width: measureWidth }));
     let boundaryX = musicLeft;
     for (let boundary = 0; boundary <= measures.length; boundary++) {
-      shapes.push({ kind: 'line', x1: boundaryX, y1: top, x2: boundaryX, y2: top + staffHeight, color: '#000000', width: p.barLineWidth, role: 'barline' });
+      shapes.push({ kind: 'line', x1: boundaryX, y1: top, x2: boundaryX, y2: top + staffHeight * scale, color: '#000000', width: p.barLineWidth, role: 'barline' });
       if (boundary < measures.length) boundaryX += measures[boundary].width;
     }
     shapes.push({ kind: 'text', x: musicLeft + p.measureNumberInset, y: top - p.measureNumberGap, text: measures[0].label ?? String(measures[0].number), size: p.measureNumberSize, fontFamily: p.serifFont, role: 'measure-number' });

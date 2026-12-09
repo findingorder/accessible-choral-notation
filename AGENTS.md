@@ -61,7 +61,7 @@ Do not edit or overwrite files in `reference/` unless the user explicitly reques
 
 ## Working style
 
-Implement notation and layout feedback as common rules applicable to any score. Use named measures as regression examples, not renderer conditions or per-piece layout overrides. The only presentation overrides are score-wide partial overrides of `default-layout.json`, stored in `{name}.acn-layout.json`; do not add lyric-, measure-, or system-specific layout fields to `.acn.json`.
+Implement notation and layout feedback as common rules applicable to any score. Use named measures as regression examples, not renderer conditions or per-piece layout overrides. The only presentation overrides are score-wide partial overrides of `default-layout.json`, stored in `{name}.acn-layout.json`; do not add lyric-, measure-, or system-specific layout fields to `.acn.json`. The one exception (user, Rutter Gloria) is an explicit system break, `newSystem: true` on a measure, used only where the user asks for a new stave. A measure's `section` title (for example Gloria "Finale") is musical content, not a layout override, and also begins a new system.
 
 Keep documentation current as decisions are made. If implementation begins, favor small testable increments and reference-score regression tests over broad feature work.
 

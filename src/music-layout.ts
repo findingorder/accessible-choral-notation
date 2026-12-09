@@ -21,7 +21,11 @@ interface MeasureLayout {
   source: ScoreMeasure; events: EventLayout[]; minWidth: number; x: number; width: number;
   system: SystemLayout; lyricOffset: number; startPadding: number; endPadding: number; contentWidth: number;
 }
-interface SystemLayout { page: number; row: number; top: number; left: number; right: number; measures: MeasureLayout[] }
+interface SystemLayout { page: number; row: number; top: number; left: number; right: number; measures: MeasureLayout[];
+  /** Vertical scale of the ACN staff: 1, or compactRestStaffScale for an all-rest staff under a cue. */
+  scale: number;
+  /** Extra room between the ACN staff and its cue stave for the singer's own text directions. */
+  cueTextRoom: number }
 interface LyricSpan { first: EventLayout; events: EventLayout[]; lyricOffset: number; /** Height required by its own notes, before word alignment. */ natural?: number }
 
 const value = (r: Rational): number => r.numerator / r.denominator;
@@ -43,12 +47,18 @@ function halfDot(x: number, y: number, r: number, edge: Edge): string {
 }
 
 interface VoicePlan { measures: MeasureLayout[]; lyrics: LyricSpan[] }
-interface SharedMeasure { positions: Map<number, number>; start: number; end: number; content: number; minimum: number; lyricOffset: number; pitches: { start: number; end: number; pitch: number }[] }
-interface LayoutPass { prepare?: (plan: VoicePlan) => void; shared?: SharedMeasure[]; lyricOffsets?: Map<string, number>; lowerSpans?: Set<string>; lowerClearance?: Map<string, number> }
+interface SharedMeasure { positions: Map<number, number>; start: number; end: number; content: number; minimum: number; lyricOffset: number; pitches: { start: number; end: number; pitch: number }[]; /** Every voice rests throughout. */ resting: boolean }
+interface LayoutPass { prepare?: (plan: VoicePlan) => void; shared?: SharedMeasure[];
+  /** Divisi: measures in which every voice rests, the only ones a multi-measure rest may merge. */
+  restingAll?: Set<number>; lyricOffsets?: Map<string, number>; lowerSpans?: Set<string>; lowerClearance?: Map<string, number> }
 /** Room between the last other-part stave standing alone and the first ACN staff. */
 const aloneStaffGap = 28;
 /** Fewer measures of rest than this stay as individual condensed measures (O Holy Night mm. 48-49). */
 const multiRestMinimum = 3;
+/** An ACN staff of only rests beneath a cue stave is drawn at this fraction of its height (user, Rutter Gloria mm. 185-192). */
+const compactRestStaffScale = 0.5;
+/** Accent (>) size and its gap above the capsule; provisional (Rutter Gloria m. 219). */
+const accentWidth = 9, accentHeight = 6, accentGap = 3;
 /** Clear horizontal space between adjoining paired hairpins. */
 const hairpinPairGap = 10;
 /** The 12-unit hairpin backing may overlap an arc this much; the wedge (at most ±4) still clears it. */
@@ -69,6 +79,14 @@ function wordBaselines(offsets: number[], semitoneStep: number): number[] {
   return offsets.map(o => low - o > limit + 1e-6 ? highBaseline : low);
 }
 const rehearsalBoxSize = 24, rehearsalBoxLift = 4, hyphenClearance = 5;
+/** A measure that must begin a system: an explicit break or a new section. */
+const startsSystem = (m: { newSystem?: boolean; section?: string }): boolean => !!m.newSystem || m.section !== undefined;
+/** Room above a system for a section title, and the title's size. */
+const sectionRoom = 34, sectionTitleSize = 18;
+/** Half the gap between two arcs meeting over a shared note. */
+const chainGap = 3;
+/** Room for one row of the singer's text directions beneath a cue stave. */
+const cueTextRow = 20;
 /** Dot spacing inside metronome capsules, a little tighter than beat spacing. */
 const metronomeDotStep = 14;
 /** Opening rest capsules are a little taller to hold their "× n" count. */
@@ -76,10 +94,20 @@ const condensedLift = 4, condensedLabelGap = 4;
 /** Extra room inside each end of a condensed rest capsule, and around it in its measure. */
 const condensedCapsulePad = 4, condensedMeasurePad = 4;
 /** Multi-measure rest: bar length and thickness, end-stroke height, count size. */
-const multiRestLength = 120, multiRestCountSize = 20;
+const multiRestLength = 60, multiRestCountSize = 20;
+/** How far below their minimum widths a staff's measures may be squeezed to avoid a lone measure before a forced break. */
+const maxSqueeze = 0.1;
+/** How far below its minimum width a whole-measure rest is squeezed first when a staff must be squeezed. */
+const restSqueeze = 0.2;
+/** A+3: the middle row of the C3-G+4 pitch map. */
+const multiRestPitch = 58;
 /** A page before the last with at most this many staves spreads them down the
  * page, keeping this much extra room above the bottom margin. */
-const sparsePageSystems = 3, sparsePageBottom = 48;
+const sparsePageBottom = 48;
+/** Extra room between a rehearsal box and the cue stave beneath it (user, Rutter Gloria [5], [9], [10]). */
+const cueRehearsalLift = 6;
+/** How far a hairpin rises to stay level with a higher dynamic at its end. */
+const hairpinLiftLimit = 12;
 const gcd = (a: number, b: number): number => b ? gcd(b, a % b) : Math.abs(a);
 const addRational = (a: Rational, b: Rational): Rational => {
   const numerator = a.numerator * b.denominator + b.numerator * a.denominator, denominator = a.denominator * b.denominator;
@@ -103,11 +131,13 @@ const lyricKey = (e: EventLayout): string => `${e.measure.source.number}:${value
  * A rehearsal letter keeps its measure-start position but rises above any
  * dynamic, hairpin, or fermata backing raised into its row (Bogoroditse
  * Devo m. 9: the pp ending a diminuendo sits where box B would be).
+ * A box lowered under a pitch index steps right past it instead (user,
+ * Rutter Gloria m. 227: [11] beside ff).
  */
 function clearRehearsalBoxes(shapes: Shape[]): void {
   type Rect = Extract<Shape, { kind: 'rect' }>;
   const obstacles = shapes.filter((shape): shape is Rect => shape.kind === 'rect' &&
-    ['dynamic-background', 'hairpin-background', 'fermata-background'].includes(shape.role ?? ''));
+    ['dynamic-background', 'dynamic-modifier-background', 'hairpin-background', 'fermata-background'].includes(shape.role ?? ''));
   for (const frame of shapes.filter((shape): shape is Rect => shape.kind === 'rect' && shape.role === 'rehearsal-box')) {
     const letter = shapes.find((shape): shape is Extract<Shape, { kind: 'text' }> => shape.kind === 'text' && shape.role === 'rehearsal' &&
       Math.abs(shape.x - (frame.x + frame.width / 2)) < 1e-6 && Math.abs(shape.y - (frame.y + frame.height / 2)) < 1e-6);
@@ -115,13 +145,43 @@ function clearRehearsalBoxes(shapes: Shape[]): void {
       moved = false;
       for (const o of obstacles) {
         if (o.x < frame.x + frame.width + 2 && o.x + o.width > frame.x - 2 && o.y < frame.y + frame.height + 2 && o.y + o.height > frame.y - 2) {
-          const shift = o.y - 4 - (frame.y + frame.height);
-          frame.y += shift;
-          if (letter) letter.y += shift;
+          if (frame.lowered) {
+            const shift = o.x + o.width + 4 - frame.x;
+            frame.x += shift;
+            if (letter) letter.x += shift;
+          } else {
+            const shift = o.y - 4 - (frame.y + frame.height);
+            frame.y += shift;
+            if (letter) letter.y += shift;
+          }
           moved = true;
         }
       }
     }
+  }
+}
+
+/** Splits "più f" or "sub. p" into a modifier word and the dynamic letters. */
+function splitDynamic(text: string): { modifier?: string; letters: string } {
+  const match = /^(.*\p{L}.*?)\s+([pmfrsz]+)$/u.exec(text.trim());
+  return match ? { modifier: match[1], letters: match[2] } : { letters: text };
+}
+
+/**
+ * Sets each dynamic modifier word just before its letters, in the same bold
+ * italic on the same row, with a white backing. Run again after anything
+ * moves the letters.
+ */
+function attachDynamicModifiers(shapes: Shape[], measureText: MeasureText, font: string): void {
+  type Text = Extract<Shape, { kind: 'text' }>; type Rect = Extract<Shape, { kind: 'rect' }>;
+  for (const word of shapes.filter((shape): shape is Text => shape.kind === 'text' && shape.role === 'dynamic-modifier')) {
+    const letters = shapes.find((shape): shape is Text => shape.kind === 'text' && shape.role === 'dynamic' && shape.dynamicId === word.dynamicId);
+    const backing = shapes.find((shape): shape is Rect => shape.kind === 'rect' && shape.role === 'dynamic-modifier-background' && shape.dynamicId === word.dynamicId);
+    if (!letters) continue;
+    const lettersWidth = measureText(letters.text, letters.size, font, 700), width = measureText(word.text, word.size, font, 700);
+    word.x = letters.x - lettersWidth / 2 - 5;
+    word.y = letters.y;
+    if (backing) Object.assign(backing, { x: word.x - width - 2, y: word.y - word.size / 2 - 2, width: width + 4, height: word.size + 4 });
   }
 }
 
@@ -163,8 +223,12 @@ export function layoutMusic(input: AcnScore, p: LayoutSettings, measureText: Mea
   const voices = [score.part, ...score.part.additionalVoices].map(v => ({
     ...score, part: { ...score.part, ...v, additionalVoices: undefined }
   }));
+  const restingAll = new Set(score.part.measures.map(m => m.number).filter(n => voices.every(v => {
+    const m = v.part.measures.find(candidate => candidate.number === n)!;
+    return m.events.length === 1 && m.events[0].kind === 'rest' && !m.events[0].fermata;
+  })));
   const plans: VoicePlan[] = [];
-  for (const voice of voices) layoutVoice(voice, p, measureText, { prepare: plan => plans.push(plan) });
+  for (const voice of voices) layoutVoice(voice, p, measureText, { prepare: plan => plans.push(plan), restingAll });
   // Each voice contributes minimum distances between consecutive beat anchors.
   // The longest-path solution satisfies every voice without shifting simultaneous notes.
   const shared: SharedMeasure[] = plans[0].measures.map((_, i) => {
@@ -191,7 +255,7 @@ export function layoutMusic(input: AcnScore, p: LayoutSettings, measureText: Mea
     }
     const start = Math.max(...ms.map(m => m.startPadding)), end = Math.max(...ms.map(m => m.endPadding));
     const content = positions.get(ordered.at(-1)!)!;
-    return { positions, start, end, content, minimum: Math.max(start + content + end, ...ms.map(m => m.minWidth)), lyricOffset: 0, pitches: ms.flatMap(m => m.events.map(e => ({ start: value(e.event.onset), end: value(e.event.onset) + value(e.event.duration), pitch: e.pitch }))) };
+    return { positions, start, end, content, minimum: Math.max(start + content + end, ...ms.map(m => m.minWidth)), lyricOffset: 0, pitches: ms.flatMap(m => m.events.map(e => ({ start: value(e.event.onset), end: value(e.event.onset) + value(e.event.duration), pitch: e.pitch }))), resting: ms.every(m => m.events.every(e => e.event.kind === 'rest')) };
   });
   // Classify by simultaneous sounding pitch, not by voice number or score name.
   const lowerSpans = plans.map((plan, voice) => {
@@ -233,7 +297,7 @@ export function layoutMusic(input: AcnScore, p: LayoutSettings, measureText: Mea
   let rendered: PageScene[][] = [];
   for (let attempt = 0; attempt < 6; attempt++) {
     const lowerClearance = new Map<string, number>();
-    rendered = voices.map((voice, index) => layoutVoice(voice, p, measureText, { shared, lyricOffsets, lowerSpans: lowerSpans[index], lowerClearance }));
+    rendered = voices.map((voice, index) => layoutVoice(voice, p, measureText, { shared, lyricOffsets, lowerSpans: lowerSpans[index], lowerClearance, restingAll }));
     let changed = false;
     for (const [key, offset] of lowerClearance) if (offset > (lyricOffsets.get(key) ?? 0) + 0.01) {
       lyricOffsets.set(key, offset); changed = true;
@@ -246,7 +310,7 @@ export function layoutMusic(input: AcnScore, p: LayoutSettings, measureText: Mea
   const lyricOwners = new Map<string, number>();
   plans.forEach((plan, i) => plan.lyrics.forEach(span => { if (!lyricOwners.has(lyricKey(span.first))) lyricOwners.set(lyricKey(span.first), i); }));
   const ownedLyrics = plans.map((plan, i) => new Set(plan.lyrics.filter(span => lyricOwners.get(lyricKey(span.first)) === i).map(span => span.first.event.id)));
-  const musical = (shape: Shape): boolean => !!shape.role && /^(capsule|sung-|rest-|word-divider|breath-mark|fermata-|slur$|tie$|lyric|dynamic|hairpin|crescendo$|diminuendo$|tempo$|expression$|rehearsal(-box)?$)/.test(shape.role);
+  const musical = (shape: Shape): boolean => !!shape.role && /^(capsule|sung-|rest-|word-divider|breath-mark|fermata-|accent|slur$|tie$|lyric|dynamic|hairpin|crescendo$|diminuendo$|tempo$|expression$|rehearsal(-box)?$)/.test(shape.role);
   for (const [pageIndex, page] of primary.entries()) {
     let all = rendered.flatMap((pages, voice) => pages[pageIndex].shapes.filter(shape =>
       (voice === 0 || musical(shape)) && (!shape.role?.startsWith('lyric') || !shape.eventId || ownedLyrics[voice].has(shape.eventId))));
@@ -281,6 +345,7 @@ export function layoutMusic(input: AcnScore, p: LayoutSettings, measureText: Mea
         peer.y = highest;
       }
     }
+    attachDynamicModifiers(all, measureText, p.serifFont);
     clearRehearsalBoxes(all);
     const seen = new Set<string>();
     const unique = all.filter(shape => {
@@ -332,19 +397,25 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   // condensed becomes one measure drawn as a traditional multi-measure rest
   // with its measure count. It shows the first measure's number, meter, and
   // directions; meter changes and other directions inside it are not shown.
-  // A rehearsal mark, repeat, or special barline starts a new run.
+  // A rehearsal mark, repeat, or special barline starts a new run, except that
+  // a rehearsal mark does not split the opening tacet before the first sung
+  // note (user, Rutter Gloria mm. 1-40 with rehearsal 1 at m. 21).
   const multiRests = new Map<ScoreMeasure, number>();
-  if (p.multiMeasureRests && !pass.prepare && !pass.shared) {
+  // In divisi, only measures where every voice rests may merge, so all voices
+  // merge the same runs and keep a common measure list.
+  if (p.multiMeasureRests) {
     const all = score.part.measures;
     const sungAt = all.findIndex(m => m.events.some(e => e.kind === 'note'));
-    const resting = (m: ScoreMeasure, i: number): boolean => (sungAt < 0 || i < sungAt || p.condenseRests === 'all') && !cueAt.has(m.number) &&
+    const resting = (m: ScoreMeasure, i: number): boolean => (sungAt < 0 || i < sungAt || p.condenseRests !== 'opening') && !cueAt.has(m.number) &&
+      (!pass.restingAll || pass.restingAll.has(m.number)) &&
       m.events.length === 1 && m.events[0].kind === 'rest' && !m.events[0].fermata && beats(m.events[0].duration) === meterBeats(m) && beats(m.duration) === meterBeats(m);
-    const joins = (previous: ScoreMeasure, m: ScoreMeasure): boolean => previous.endBarline === 'normal' && !previous.repeatCount &&
-      !m.startRepeat && m.repeatOf === undefined && m.sourceNumber === undefined && !m.directions.some(d => d.kind === 'rehearsal');
+    const joins = (previous: ScoreMeasure, m: ScoreMeasure, i: number): boolean => previous.endBarline === 'normal' && !previous.repeatCount &&
+      !m.startRepeat && !startsSystem(m) && m.repeatOf === undefined && m.sourceNumber === undefined &&
+      ((sungAt >= 0 && i < sungAt) || !m.directions.some(d => d.kind === 'rehearsal'));
     const merged: ScoreMeasure[] = [];
     for (let i = 0; i < all.length;) {
       let j = i;
-      if (resting(all[i], i)) while (j + 1 < all.length && resting(all[j + 1], j + 1) && joins(all[j], all[j + 1])) j++;
+      if (resting(all[i], i)) while (j + 1 < all.length && resting(all[j + 1], j + 1) && joins(all[j], all[j + 1], j + 1)) j++;
       const run = all.slice(i, j + 1);
       if (run.length >= multiRestMinimum) {
         const duration = run.slice(1).reduce((sum, m) => addRational(sum, m.duration), run[0].duration);
@@ -372,11 +443,13 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   if (p.systems > 1 && p.systemStep < staffHeight + 36) throw new Error('Music needs more space between systems for lyrics and markings. Increase systemStep or reduce systems/semitoneStep.');
   const flat: EventLayout[] = [];
   // Whole-measure rests before the first sung note (or anywhere, with
-  // condenseRests: "all") are condensed to one dot and a beat count.
+  // condenseRests: "all") are condensed to one dot and a beat count. With
+  // condenseRests: "multi" none are; rests merge only into multi-measure rests
+  // (user, Rutter Gloria: no "× 3" measures).
   // Divisi voices keep full rests on their shared grid.
   const firstSung = score.part.measures.findIndex(m => m.events.some(e => e.kind === 'note'));
   const condensedRest = (source: ScoreMeasure, index: number): boolean => !pass.prepare && !pass.shared &&
-    (index < firstSung || p.condenseRests === 'all') && !cueAt.has(source.number) && source.events.length === 1 && source.events[0].kind === 'rest' && !source.events[0].fermata &&
+    ((index < firstSung && p.condenseRests !== 'multi') || p.condenseRests === 'all') && !cueAt.has(source.number) && source.events.length === 1 && source.events[0].kind === 'rest' && !source.events[0].fermata &&
     beats(source.events[0].duration) === meterBeats(source) && meterBeats(source) > 1;
   const measures = score.part.measures.map((source, index) => {
     const m = { source, events: [], minWidth: 0, x: 0, width: 0, lyricOffset: 0 } as unknown as MeasureLayout;
@@ -405,6 +478,9 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     const instances = new Map<number, number>();
     let highest = 0;
     for (const m of labeled) {
+      // A new section (e.g. a movement) restarts numbering: its first measure
+      // shows its sourceNumber (or 1), and primes count afresh.
+      if (m.section !== undefined) { instances.clear(); highest = (m.sourceNumber ?? 1) - 1; }
       const base = m.sourceNumber ?? (m.repeatOf !== undefined ? measureLabels.get(byNumber.get(m.repeatOf)!)!.base : highest + 1);
       const primes = instances.get(base) ?? 0;
       instances.set(base, primes + 1);
@@ -421,6 +497,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     (e.measure.source.startRepeat || flat[i - 1].measure.source.repeatCount !== undefined ||
      score.repeatEndings.some(v => v.from.measure === e.measure.source.number))));
   const internalRest = new Set<EventLayout>();
+  const multiRestFollowers = new Map<EventLayout, { multi: EventLayout; pitch: number }>();
   let lastPitch = firstNote.pitch;
   for (let i = 0; i < flat.length;) {
     if (flat[i].event.kind === 'note') { lastPitch = flat[i].pitch; i++; continue; }
@@ -430,7 +507,19 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     // them, even at the same pitch (O Holy Night mm. 38-41).
     const cued = flat.slice(i, end).some(e => cueAt.has(e.measure.source.number));
     const internal = !cued && i > 0 && end < flat.length && !barriers[i] && !barriers[end] && flat[i - 1].event.kind === 'note' && flat[end].pitch === lastPitch;
-    for (let j = i; j < end; j++) { flat[j].pitch = lastPitch; if (internal) internalRest.add(flat[j]); }
+    // Multi-measure rests sit on the A+ row, the middle of the pitch range,
+    // whatever the preceding sung note. The whole-measure rests after one
+    // stay on that row until singing resumes, while they share its staff
+    // (checked after pagination; user, Rutter Gloria mm. 105-107, 185-192,
+    // but not mm. 129-130 on a new staff).
+    let multi: EventLayout | undefined;
+    for (let j = i; j < end; j++) {
+      if (flat[j].multiRest) multi = flat[j];
+      else if (!flat[j].measure.events.every(e => e.event.kind === 'rest')) multi = undefined;
+      flat[j].pitch = multi ? multiRestPitch : lastPitch;
+      if (multi && !flat[j].multiRest) multiRestFollowers.set(flat[j], { multi, pitch: lastPitch });
+      if (internal && !multi) internalRest.add(flat[j]);
+    }
     i = end;
   }
   let group = -1;
@@ -612,7 +701,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   for (const m of measures) {
     const c = cueAt.get(m.source.number);
     if (!c) continue;
-    const need = cueMeasureWidth({ cue: c.measure, duration: m.source.duration, meter: m.source.meter }, beatUnit, measureText, p.serifFont);
+    const need = cueMeasureWidth({ cue: c.measure, duration: m.source.duration, meter: m.source.meter, clef: c.cue.clef }, beatUnit, measureText, p.serifFont);
     for (let k = 0; k < 12 && m.minWidth < need - 0.01; k++) {
       const extra = need - m.minWidth, total = beats(m.source.duration);
       for (const e of m.events) e.width += extra * beats(e.event.duration) / total;
@@ -630,13 +719,13 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     }
     for (const span of lyrics) span.lyricOffset = pass.lyricOffsets!.get(lyricKey(span.first))!;
   }
-  const meterY = (m: MeasureLayout): number => Math.max(staffHeight + 20, m.lyricOffset + p.lyricSize / 2 + 2 + 8 + p.capsuleHeight / 2);
+  const meterY = (m: MeasureLayout, scale = m.system?.scale ?? 1): number => scale < 1 ? staffHeight * scale + 20 : Math.max(staffHeight + 20, m.lyricOffset + p.lyricSize / 2 + 2 + 8 + p.capsuleHeight / 2);
   const measureLimit = p.musicMeasuresPerSystem === 'auto' ? Infinity : p.musicMeasuresPerSystem;
   const aloneTempo = full.slice(0, Math.min(1, aloneCount)).flatMap(m => m.directions).find(d => d.kind === 'tempo' && d.metronome);
   const aloneLines = aloneRuns(alone, p.margin, p.width - p.margin, beatUnit, measureText, p.serifFont);
   const hasTitles = [p.leftTitle, p.centerTitle, p.rightTitle, p.centerSubtitle].some(Boolean);
-  const systemBottom = (s: SystemLayout, hasIndex: boolean): number => s.top + Math.max(staffHeight + (hasIndex ? 28 : 7),
-    ...s.measures.map(m => Math.max(m.lyricOffset + p.lyricSize / 2 + 3, changes.has(m.source) ? meterY(m) + Math.max(9, p.capsuleHeight / 2) : 0)));
+  const systemBottom = (s: SystemLayout, hasIndex: boolean): number => s.top + Math.max(staffHeight * s.scale + (hasIndex ? 28 : 7),
+    ...s.measures.map(m => Math.max(s.scale < 1 ? 0 : m.lyricOffset + p.lyricSize / 2 + 3, changes.has(m.source) ? meterY(m, s.scale) + Math.max(9, p.capsuleHeight / 2) : 0)));
   // Other-part staves alone at the top of page 1: a tempo row, then lines each
   // with a measure number, the part name, the stave, and its words.
   const aloneNumberRoom = p.measureNumberGap + p.measureNumberSize / 2 + 6;
@@ -646,6 +735,21 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   if (aloneBottom !== undefined && aloneBottom + staffHeight > p.height - p.margin) throw new Error('The opening staves of the other part do not leave room for an ACN staff on page 1.');
   // Paginate, optionally raising page 1's first staff by `raise` so its opening
   // marks extend into the title area (see the five-staff fit below).
+  const indexOnPage = (page: number): boolean => p.pitchIndexPages === 'every' || (p.pitchIndexPages === 'odd' ? page % 2 === 1 : page % 2 === 0);
+  // Vertical extent, relative to the staff top, of the above-staff marks that
+  // are lowered under a pitch index: measure number, rehearsal box, text row.
+  const marksBelowIndex = (m: ScoreMeasure): { top: number; bottom: number } => {
+    const numberTop = -p.measureNumberGap - p.measureNumberSize / 2, numberBottom = -p.measureNumberGap + p.measureNumberSize / 2;
+    const textual = directionTextRow(m.directions).length > 0, rehearsal = m.directions.some(d => d.kind === 'rehearsal');
+    const rowY = -12 - (rehearsal ? rehearsalBoxLift : 0);
+    const rowTop = rehearsal ? rowY - rehearsalBoxSize / 2 : rowY - 7, rowBottom = rehearsal ? rowY + rehearsalBoxSize / 2 : rowY + 7;
+    return { top: textual ? Math.min(numberTop, rowTop) : numberTop, bottom: textual ? Math.max(numberBottom, rowBottom) : numberBottom };
+  };
+  const squeezable = (m: MeasureLayout): number => {
+    const shared = pass.shared?.[measures.indexOf(m)];
+    const resting = m.events.every(e => e.event.kind === 'rest' && !e.condensed) && (!shared || shared.resting);
+    return resting ? m.minWidth * restSqueeze : 0;
+  };
   const paginate = (raise: number): SystemLayout[] => {
   const systems: SystemLayout[] = [];
   let page = 1, row = 0, cursor = 0, nextTop = 0;
@@ -663,29 +767,115 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     let top = row === 0 ? (page === 1 && aloneBottom !== undefined ? aloneBottom : page === 1 && hasTitles ? p.firstPageTop : p.top) + openingDirections * 20 + openingLift - (page === 1 ? raise : 0) : nextTop;
     const hasIndex = row === 0 && (p.pitchIndexPages === 'every' || (p.pitchIndexPages === 'odd' ? page % 2 === 1 : page % 2 === 0));
     const left = p.margin + (hasIndex ? p.guideWidth : 0), right = p.width - p.margin;
-    const system: SystemLayout = { page, row, top, left, right, measures: [] };
+    const system: SystemLayout = { page, row, top, left, right, measures: [], scale: 1, cueTextRoom: 0 };
     let minimum = 0;
-    while (cursor < measures.length && system.measures.length < measureLimit && minimum + measures[cursor].minWidth <= right - left) {
+    // An explicit newSystem measure always begins a system.
+    while (cursor < measures.length && system.measures.length < measureLimit && minimum + measures[cursor].minWidth <= right - left &&
+        !(system.measures.length && startsSystem(measures[cursor].source))) {
       const m = measures[cursor++];
       minimum += m.minWidth; system.measures.push(m);
     }
     // musicMeasuresBelowFit: leave that many measures for the next staff,
     // keeping at least one, so justification gives the rest more room. A
     // final staff that already holds the remaining measures is unchanged.
-    for (let n = 0; n < p.musicMeasuresBelowFit && system.measures.length > 1 && cursor < measures.length; n++) {
+    // A staff ended by an explicit newSystem keeps all its measures.
+    const broken = cursor < measures.length && startsSystem(measures[cursor].source);
+    for (let n = 0; n < p.musicMeasuresBelowFit && !broken && system.measures.length > 1 && cursor < measures.length; n++) {
       minimum -= system.measures.pop()!.minWidth;
       cursor--;
     }
     // Avoid a lone final measure when the preceding measure can join it.
     // Use the narrower indexed width so this also fits after a page break.
-    if (p.musicMeasuresPerSystem === 'auto' && cursor === measures.length - 1 && system.measures.length > 1 &&
+    if (p.musicMeasuresPerSystem === 'auto' && cursor === measures.length - 1 && system.measures.length > 1 && !startsSystem(measures[cursor].source) &&
         system.measures.at(-1)!.minWidth + measures[cursor].minWidth <= p.width - 2 * p.margin - p.guideWidth) {
       minimum -= system.measures.pop()!.minWidth;
       cursor--;
     }
+    // Avoid a lone measure before a forced break (a newSystem or section) or
+    // a multi-measure rest: when the measures up to it need two staffs only
+    // because of their first measure, that measure joins this staff instead,
+    // which may squeeze its measures by up to a tenth, whole-measure rests
+    // first (user, Rutter Gloria: m. 177 joins mm. 167-176 so the 7-bar rest
+    // through m. 192 share one staff; m. 142 joins mm. 136-141, squeezing
+    // mm. 138-140, so mm. 143-149 share a staff and the 11-bar rest follows).
+    if (p.musicMeasuresPerSystem === 'auto' && cursor < measures.length && system.measures.length && !startsSystem(measures[cursor].source)) {
+      let end = cursor + 1;
+      while (end < measures.length && !startsSystem(measures[end].source) && !measures[end].events[0].multiRest) end++;
+      const following = measures.slice(cursor, end), span = (ms: MeasureLayout[]): number => ms.reduce((sum, m) => sum + m.minWidth, 0);
+      const nextWidth = p.width - 2 * p.margin - (indexOnPage(page + 1) ? p.guideWidth : 0);
+      if (end < measures.length && span(following) > nextWidth && span(following.slice(1)) <= nextWidth &&
+          minimum + following[0].minWidth <= (right - left) * (1 + maxSqueeze)) {
+        minimum += following[0].minWidth;
+        system.measures.push(measures[cursor++]);
+      }
+    }
     if (!system.measures.length) throw new Error(`Measure ${measures[cursor].source.number} does not fit. Increase page width or reduce lyricSize/beatSpacing.`);
+    // A multi-measure rest is short. When its rehearsal letter and tempo or
+    // expression text would run into a dynamic that opens the next measure on
+    // the same staff, the rest widens so the text ends first (Rutter Gloria
+    // Finale m. 155: [32] "Più mosso" before the f of m. 163). If the staff
+    // then overfills, its last measure moves to the next staff.
+    const overhangs = (): Map<MeasureLayout, number> => new Map(system.measures.slice(0, -1).map((m, i) => {
+      const next = system.measures[i + 1];
+      if (!m.events[0].multiRest || !next.source.directions.some(d => d.kind === 'dynamic' && beats(d.onset) === 0)) return [m, 0];
+      const rowEnd = directionTextRow(m.source.directions).filter(d => !aboveIndex(d, m === measures[0], hasIndex)).reduce((x, d) => d.kind === 'rehearsal'
+        ? x + Math.max(rehearsalBoxSize, measureText(d.text, 20, p.serifFont) + 10) + 12
+        : x + measureText(d.text, 14, p.serifFont, d.kind === 'tempo' ? 700 : 400) + 12, i === 0 ? 36 : 8) - 12;
+      return [m, Math.max(0, rowEnd + 8 - Math.max(0, next.startPadding - 11) - m.minWidth)];
+    }));
+    let widen = overhangs();
+    const widened = (): number => [...widen.values()].reduce((sum, w) => sum + w, 0);
+    while (system.measures.length > 1 && widened() > 0 && minimum + widened() > right - left + system.measures.reduce((sum, m) => sum + squeezable(m), 0)) {
+      minimum -= system.measures.pop()!.minWidth;
+      cursor--;
+      widen = overhangs();
+    }
+    minimum += widened();
+    // A section title takes its own room above the system's other marks.
+    if (system.measures[0].source.section !== undefined) system.top = top += sectionRoom;
     // A system with a cue stave is lowered to make room for it above the staff.
     if (system.measures.some(m => cueAt.has(m.source.number))) system.top = top += cueMetrics.lift;
+    // The singer's own expression and tempo words in cued measures stay just
+    // above the ACN staff, below the cue, which rises by a text row to make
+    // room (user, Rutter Gloria m. 205 "poco a poco cresc.").
+    const textUnderCue = system.measures.filter(m => cueAt.has(m.source.number) &&
+      m.source.directions.some(d => (tempoWord(d) || d.kind === 'expression') && !aboveIndex(d, m === measures[0], hasIndex)));
+    if (textUnderCue.length) {
+      system.cueTextRoom = cueTextRow + (textUnderCue.some(m => m.source.directions.some(d => d.kind === 'rehearsal')) ? rehearsalBoxLift : 0);
+      system.top = top += system.cueTextRoom;
+    }
+    // An ACN staff holding only rests beneath a cue stave is drawn at reduced
+    // height, unless it carries the pitch index, which needs every row.
+    if (!hasIndex && system.measures.some(m => cueAt.has(m.source.number)) &&
+        system.measures.every(m => m.source.events.every(e => e.kind === 'rest'))) system.scale = compactRestStaffScale;
+    // The second staff below a pitch index lowers its opening marks to clear
+    // the time signature under the index (Star Carol m. 6). If they would then
+    // cover the first note, the staff moves down instead, just
+    // enough to keep them clear.
+    const openingSystem = systems.find(s => s.page === page && s.row === 0);
+    if (row === 1 && openingSystem && indexOnPage(page)) {
+      const first = system.measures[0].source, lowered = marksBelowIndex(first);
+      const meterBottom = openingSystem.top + staffHeight * openingSystem.scale + 20 + 9 + 4;
+      // With a rehearsal letter, the staff moves down instead, far enough
+      // that its opening marks keep their usual places above its top line,
+      // as on any other staff (user, Rutter Gloria m. 227: 227 and [11]).
+      const clearance = meterBottom - (top + lowered.top);
+      if (first.directions.some(d => d.kind === 'rehearsal') && clearance > 0) system.top = top += clearance;
+      const shift = meterBottom - (top + lowered.top);
+      if (shift > 0) {
+        const shared = pass.shared?.[measures.indexOf(system.measures[0])];
+        const downbeat = shared ? shared.pitches.filter(x => x.start === 0 && x.pitch > 0).map(x => x.pitch)
+          : system.measures[0].events.filter(e => value(e.event.onset) === 0 && e.pitch > 0).map(e => e.pitch);
+        if (downbeat.length) {
+          // A downbeat dynamic does not count: lowered text and rehearsal
+          // boxes move right beside it (Star Carol m. 11': p, "lightly";
+          // Rutter Gloria m. 227: [11] beside ff).
+          const obstacle = top + ((68 - Math.max(...downbeat)) * p.semitoneStep - p.capsuleHeight / 2) * system.scale;
+          const cover = meterBottom + (lowered.bottom - lowered.top) + 2 - obstacle;
+          if (cover > 0) system.top = top += cover;
+        }
+      }
+    }
     const bottom = systemBottom(system, hasIndex);
     if (bottom > p.height - p.margin) {
       cursor -= system.measures.length;
@@ -699,15 +889,17 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     // takes the typical (median) width of earlier measures with the same beat
     // count and duration, but no less than its content needs. Its staff ends at
     // the final barline. If those widths would overfill the line, justify it.
+    // The last system before a new section ends its section the same way.
     let finalWidths: Map<MeasureLayout, number> | undefined;
-    if (cursor === measures.length && systems.length && p.musicMeasuresPerSystem === 'auto') {
+    const endsSection = cursor === measures.length || measures[cursor].source.section !== undefined;
+    if (endsSection && systems.length && p.musicMeasuresPerSystem === 'auto') {
       const earlier = systems.flatMap(s => s.measures);
       finalWidths = new Map(system.measures.map(final => {
         const comparable = earlier.filter(m =>
           meterBeats(m.source) === meterBeats(final.source) && beats(m.source.duration) === beats(final.source.duration))
           .map(m => m.width).sort((a, b) => a - b);
         const typical = comparable.length ? comparable[Math.floor(comparable.length / 2)] : final.minWidth;
-        return [final, Math.max(final.minWidth, typical)];
+        return [final, Math.max(final.minWidth + (widen.get(final) ?? 0), typical)];
       }));
       const natural = [...finalWidths.values()].reduce((sum, w) => sum + w, 0);
       if (natural < right - left) system.right = left + natural;
@@ -717,9 +909,13 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     // A condensed rest shares line surplus like a single beat, not its full count.
     const weight = (m: MeasureLayout): number => m.events[0].condensed ? 1 : beats(m.source.duration);
     const duration = system.measures.reduce((sum, m) => sum + weight(m), 0);
+    // A staff over its width squeezes its whole-measure rests first, then
+    // shares any remaining shortfall like surplus.
+    const restSlack = system.measures.reduce((sum, m) => sum + squeezable(m), 0);
+    const restCut = Math.min(Math.max(0, -extra), restSlack), spread = extra + restCut;
     let x = left;
     for (const m of system.measures) {
-      m.x = x; m.width = finalWidths?.get(m) ?? m.minWidth + extra * weight(m) / duration; m.system = system;
+      m.x = x; m.width = finalWidths?.get(m) ?? m.minWidth + (widen.get(m) ?? 0) - (restSlack ? restCut * squeezable(m) / restSlack : 0) + spread * weight(m) / duration; m.system = system;
       const firstBeat = m.events[0].dots[0].beat;
       const beatSpan = m.events.at(-1)!.dots.at(-1)!.beat - firstBeat;
       const stretch = beatSpan > 0 ? (m.width - m.minWidth) / beatSpan : 0;
@@ -773,7 +969,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       current.x = boundary;
       current.width = right - boundary;
     }
-    nextTop = Math.max(top + p.systemStep, ...system.measures.filter(m => changes.has(m.source)).map(m => top + meterY(m) + Math.max(9, p.capsuleHeight / 2) + 40));
+    nextTop = Math.max(top + p.systemStep - staffHeight * (1 - system.scale), ...system.measures.filter(m => changes.has(m.source)).map(m => top + meterY(m, system.scale) + Math.max(9, p.capsuleHeight / 2) + 40));
     systems.push(system);
     row++;
     if (row === p.systems) { page++; row = 0; }
@@ -803,12 +999,15 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     // Pagination positions measures in place, so restore the chosen layout.
     systems = fitted ?? paginate(0);
   }
-  // A page that holds only a few staves, because the next would not fit, shares
-  // its spare height equally between them (O Holy Night page 1). The first
+  // Rests after a multi-measure rest keep its row only on its own staff.
+  for (const [e, { multi, pitch }] of multiRestFollowers) if (e.measure.system !== multi.measure.system) e.pitch = pitch;
+  // A page that holds fewer than `systems` staves, because the next would not
+  // fit, shares its spare height equally between them (O Holy Night page 1;
+  // Rutter Gloria pages 1-3, whose titles and cue staves leave room for four). The first
   // staff stays in place; the last page keeps its normal spacing.
   for (let n = 1; n < systems.at(-1)!.page; n++) {
     const onPage = systems.filter(s => s.page === n);
-    if (onPage.length < 2 || onPage.length > sparsePageSystems || onPage.length >= p.systems) continue;
+    if (onPage.length < 2 || onPage.length >= p.systems) continue;
     const spare = p.height - p.margin - sparsePageBottom - systemBottom(onPage.at(-1)!, false);
     onPage.forEach((s, i) => { s.top += Math.max(0, spare) * i / (onPage.length - 1); });
   }
@@ -833,7 +1032,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   const pages: PageScene[] = [];
   for (let n = 1; n <= pageCount; n++) {
     const onPage = systems.filter(s => s.page === n);
-    const plans: SystemPlan[] = onPage.map(s => ({ top: s.top, right: s.right, measures: s.measures.map(m => ({ number: m.source.number, label: measureLabel(m.source), width: m.width })) }));
+    const plans: SystemPlan[] = onPage.map(s => ({ top: s.top, right: s.right, scale: s.scale, measures: s.measures.map(m => ({ number: m.source.number, label: measureLabel(m.source), width: m.width })) }));
     const scene = layoutBlankPage({ ...p, pages: pageCount }, n, plans);
     scene.title = [p.centerTitle, p.centerSubtitle].filter(Boolean).join(' — ') || 'Accessible Choral Notation';
     const pageFirst = onPage[0].measures[0].source, pageLast = onPage.at(-1)!.measures.at(-1)!.source;
@@ -844,7 +1043,11 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   }
   const shapes = (s: SystemLayout): Shape[] => pages[s.page - 1].shapes;
   const highPitch = (e: EventLayout): number => Math.max(e.pitch, ...(pass.shared?.[measures.indexOf(e.measure)].pitches.filter(other => other.start < value(e.event.onset) + value(e.event.duration) && other.end > value(e.event.onset)).map(other => other.pitch) ?? []));
-  const y = (e: EventLayout): number => e.measure.system.top + (68 - e.pitch) * p.semitoneStep;
+  // Top edge of a capsule at `pitch`. A compact staff scales positions about
+  // that edge, so a capsule's top touches the same pitch line as on a full
+  // staff while keeping its size (user, Rutter Gloria mm. 185-192 vs m. 193).
+  const capsuleTop = (system: SystemLayout, pitch: number): number => system.top + ((68 - pitch) * p.semitoneStep - p.capsuleHeight / 2) * system.scale;
+  const y = (e: EventLayout): number => capsuleTop(e.measure.system, e.pitch) + p.capsuleHeight / 2;
   for (const g of groups) {
     const segments = new Map<SystemLayout, EventLayout[]>();
     for (const e of g) { const s = e.measure.system; if (!segments.has(s)) segments.set(s, []); segments.get(s)!.push(e); }
@@ -853,14 +1056,14 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       if (first.multiRest) {
         // Traditional multi-measure rest: a thick bar with end strokes, centered
         // in its measure at the rest row, with the measure count above it.
-        const m = first.measure, cy = y(first), thickness = p.capsuleHeight / 2, stroke = 2 * p.capsuleHeight;
+        const m = first.measure, cy = y(first), thickness = p.capsuleHeight / 2, stroke = 1.4 * p.capsuleHeight;
         const startX = m.x + p.measureStartPadding + condensedMeasurePad;
         const endInset = m.source.endBarline === 'end' ? 12.5 * p.barLineWidth : m.source.endBarline === 'double' ? 4 + p.barLineWidth / 2 : 0;
         const endX = m.x + m.width - p.measureEndPadding - condensedMeasurePad - endInset;
         const target = shapes(system), eventId = first.event.id;
         target.push({ kind: 'rect', x: startX, y: cy - thickness / 2, width: endX - startX, height: thickness, fill: '#000000', role: 'multi-rest-bar', eventId });
         for (const x of [startX, endX]) target.push({ ...line(x, cy - stroke / 2, x, cy + stroke / 2, '#000000', 2 * p.barLineWidth, 'multi-rest-bar'), eventId });
-        const count = String(first.multiRest), countY = cy - stroke / 2 - 4 - multiRestCountSize / 2;
+        const count = String(first.multiRest), countY = cy - p.capsuleHeight - 4 - multiRestCountSize / 2;
         const countWidth = measureText(count, multiRestCountSize, p.serifFont, 700);
         target.push({ kind: 'rect', x: (startX + endX) / 2 - countWidth / 2 - 3, y: countY - multiRestCountSize / 2, width: countWidth + 6, height: multiRestCountSize,
           fill: '#ffffff', opacity: p.lyricBackgroundOpacity, role: 'multi-rest-count-background', eventId });
@@ -907,6 +1110,14 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     for (const dot of e.multiRest ? [] : e.dots) target.push(dot.half ?
       { kind: 'path', d: halfDot(dot.x, y(e), p.dotRadius, dot.edge!), fill, role: `${e.event.kind === 'note' ? 'sung' : 'rest'}-half-${dot.edge}`, eventId: e.event.id } :
       circle(dot.x, y(e), p.dotRadius, fill, e.event.kind === 'note' ? 'sung-dot' : 'rest-dot', e.event.id));
+    // An accent: a traditional ">" just above the capsule, over the note's first dot.
+    if (e.event.accent) {
+      const x = e.dots[0].x, bottom = y(e) - p.capsuleHeight / 2 - accentGap, top = bottom - accentHeight, thick = 1.3;
+      target.push({ kind: 'rect', x: x - accentWidth / 2 - 1.5, y: top - 1.5, width: accentWidth + 3, height: accentHeight + 3, fill: '#ffffff',
+        opacity: p.lyricBackgroundOpacity, role: 'accent-background', eventId: e.event.id });
+      target.push({ kind: 'path', d: `M ${x - accentWidth / 2} ${top} L ${x + accentWidth / 2} ${top + accentHeight / 2} L ${x - accentWidth / 2} ${bottom} L ${x - accentWidth / 2} ${bottom - thick} L ${x + accentWidth / 2 - 2.2 * thick} ${top + accentHeight / 2} L ${x - accentWidth / 2} ${top + thick} Z`,
+        fill: '#000000', role: 'accent', eventId: e.event.id });
+    }
     if (e.event.breathAfter) {
       target.push({ kind: 'text', text: ',', x: e.dots.at(-1)!.x + capsuleInset + breathGap,
         y: y(e) - breathSize * 0.35, size: breathSize, fontFamily: p.serifFont,
@@ -1028,9 +1239,14 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     return left;
   };
   for (const system of systems) {
-    const target = shapes(system), top = system.top, bottom = top + staffHeight;
+    const target = shapes(system), top = system.top, bottom = top + staffHeight * system.scale;
     const bar = (x: number, width = p.barLineWidth): void => { target.push(line(x, top, x, bottom, '#000000', width, 'barline')); };
     bar(system.left);
+    // A section title is centered on the page above all of the system's other
+    // marks (user, Rutter Gloria "Finale").
+    const section = system.measures[0].source.section;
+    if (section !== undefined) target.push({ kind: 'text', x: p.width / 2, y: top - 30 - sectionRoom / 2, text: section, size: sectionTitleSize,
+      fontFamily: p.serifFont, anchor: 'middle', bold: true, role: 'section-title' });
     for (const [index, m] of system.measures.entries()) {
       const right = m.x + m.width;
       // A dotted line, so the half-measure grouping is not read as a barline.
@@ -1038,11 +1254,11 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       if (m.source.endBarline !== 'end' || m.source.repeatCount) bar(right);
       if (m.source.startRepeat) {
         bar(m.x + 1, 2.5); bar(m.x + 5);
-        for (const offset of [-5, 5]) target.push(circle(m.x + 10, top + staffHeight / 2 + offset, 1.7, '#000000', 'repeat-dot'));
+        for (const offset of [-5, 5]) target.push(circle(m.x + 10, top + (bottom - top) / 2 + offset, 1.7, '#000000', 'repeat-dot'));
       }
       if (m.source.repeatCount) {
         bar(right - 1, 2.5); bar(right - 5);
-        for (const offset of [-5, 5]) target.push(circle(right - 10, top + staffHeight / 2 + offset, 1.7, '#000000', 'repeat-dot'));
+        for (const offset of [-5, 5]) target.push(circle(right - 10, top + (bottom - top) / 2 + offset, 1.7, '#000000', 'repeat-dot'));
       } else if (m.source.endBarline === 'end') {
         const thickWidth = 6 * p.barLineWidth;
         const thickX = right - thickWidth / 2;
@@ -1052,13 +1268,16 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       else if (m.source.endBarline === 'double') bar(right - 4);
       let directionRow = 0;
       // Rehearsal letters and textual tempo/expression marks share one row:
-      // letters first, then text to their right on a common baseline.
+      // letters first, then text to their right.
       const textual = directionTextRow(m.source.directions).filter(d => !aboveIndex(d, m === measures[0], pages[0].hasPitchIndex));
       // Rehearsal letters are always framed in a rounded square, whatever the
-      // source styling; the framed row sits a little higher to clear the staff.
+      // source styling; the square sits a little higher to clear the staff.
+      // Text beside it stays at the usual height, so every tempo and
+      // expression word is the same distance above the top line (user,
+      // Rutter Gloria mm. 244-245: "poco rall.", [12] "a tempo").
       const boxLift = textual.some(d => d.kind === 'rehearsal') ? rehearsalBoxLift : 0;
       if (textual.length) {
-        const y = top - 12 - boxLift - directionRow++ * 20, baseline = y + 20 * 0.35;
+        const rowY = top - 12 - directionRow++ * 20, y = rowY - boxLift, baseline = rowY + 20 * 0.35;
         let x = m.x + (index === 0 ? 36 : 8);
         for (const d of textual) {
           const rehearsal = d.kind === 'rehearsal', size = rehearsal ? 20 : 14;
@@ -1081,10 +1300,31 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
         if (d.kind === 'dynamic') {
           const x = positionX(m, d.onset) || m.events[0].x;
           const event = [...m.events].reverse().find(e => beats(e.event.onset) <= beats(d.onset)) ?? m.events[0];
+          // Under a cue stave nothing of the ACN staff rises above the cue: a
+          // dynamic on a note that would meet the cue moves just left of that
+          // note's capsule, level with it, reaching back into the previous
+          // measure if need be (user, Rutter Gloria m. 131 f before "Lau").
+          // One with room beneath the cue stays above its note as usual
+          // (m. 141 mf). The cue pass decides, once the cue is drawn.
+          const onNote = cueAt.has(m.source.number) && event.event.kind === 'note' && beats(d.onset) === beats(event.event.onset);
           const dynamicX = beats(d.onset) === beats(event.event.onset) ? event.x : x;
-          const size = 18, side = Math.max(size + 4, measureText(d.text, size, p.serifFont) + 6), centerY = event.measure.system.top + (68 - highPitch(event)) * p.semitoneStep - p.capsuleHeight / 2 - side / 2 - 7;
-          target.push({ kind: 'rect', x: dynamicX - side / 2, y: centerY - side / 2, width: side, height: side, fill: '#ffffff', role: 'dynamic-background' });
-          target.push({ kind: 'text', x: dynamicX, y: centerY, text: d.text, size, fontFamily: p.serifFont, italic: true, bold: true, role: 'dynamic' });
+          // A modifier word ("più f", "sub. p") is part of the dynamic, set in
+          // the same bold italic just before the letters. The letters alone
+          // size the backing square, so the whole dynamic keeps the usual
+          // height (user, Rutter Gloria m. 221).
+          const split = splitDynamic(d.text), text = split.letters;
+          const size = 18, side = Math.max(size + 4, measureText(text, size, p.serifFont) + 6);
+          const aboveY = capsuleTop(event.measure.system, highPitch(event)) - side / 2 - 7 - (event.event.accent ? accentGap + accentHeight : 0);
+          const atX = dynamicX, centerY = aboveY;
+          const beside = onNote ? { beside: { id: `${m.source.number}:${m.source.directions.indexOf(d)}`, x: event.dots[0].x - capsuleInset - side / 2 - 2, y: y(event) } } : {};
+          const dynamicId = split.modifier ? `${m.source.number}:${m.source.directions.indexOf(d)}` : undefined;
+          target.push({ kind: 'rect', x: atX - side / 2, y: centerY - side / 2, width: side, height: side, fill: '#ffffff', role: 'dynamic-background', ...(dynamicId ? { dynamicId } : {}), ...beside });
+          target.push({ kind: 'text', x: atX, y: centerY, text, size, fontFamily: p.serifFont, italic: true, bold: true, role: 'dynamic', ...(dynamicId ? { dynamicId } : {}), ...beside });
+          if (split.modifier) {
+            target.push({ kind: 'rect', x: 0, y: 0, width: 0, height: 0, fill: '#ffffff', role: 'dynamic-modifier-background', dynamicId, ...beside });
+            target.push({ kind: 'text', x: 0, y: 0, text: split.modifier, size, fontFamily: p.serifFont, anchor: 'end', italic: true, bold: true, role: 'dynamic-modifier', dynamicId, ...beside });
+            attachDynamicModifiers(target, measureText, p.serifFont);
+          }
         } else if (d.kind === 'tempo' && d.metronome) {
           const opening = m === measures[0] && beats(d.onset) === 0;
           const indexed = opening && pages[0].hasPitchIndex;
@@ -1187,7 +1427,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       // bottom staff line lies below it (Bogoroditse Devo: the m. 16
       // crescendo must not claim m. 21's ff).
       const ownerOf = (y: number): SystemLayout | undefined => systems
-        .filter(s => s.page === system.page && y < s.top + staffHeight).sort((a, b) => a.top - b.top)[0];
+        .filter(s => s.page === system.page && y < s.top + staffHeight * s.scale).sort((a, b) => a.top - b.top)[0];
       const endpointDynamic = (x: number): Extract<Shape, {kind: 'text'}> | undefined =>
         target.find((shape): shape is Extract<Shape, {kind: 'text'}> => shape.kind === 'text' && shape.role === 'dynamic' && Math.abs(shape.x - x) < 1e-6 &&
           ownerOf(shape.y) === system);
@@ -1208,7 +1448,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
         return 4 * (h.kind === 'crescendo' ? progress : 1 - progress);
       };
       const a = opening(segmentStart), b = opening(segmentEnd);
-      let center = system.top + (68 - highest) * p.semitoneStep - p.capsuleHeight / 2 - 12;
+      let center = capsuleTop(system, highest) - 12;
       const natural = center;
       if (labels.length === 2) center = Math.min(center, ...labels.map(label => label.y));
       // Keep the wedge above overlapping dynamics, fermatas, and other wedges.
@@ -1234,12 +1474,17 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   const arcBounds = new Map<SystemLayout, ArcBound[]>();
   const lowerBounds: { system: SystemLayout; left: number; right: number; bottom: number }[] = [];
   const lowerArcBounds = new Map<SystemLayout, ArcBound[]>();
+  // Lower divisi voices curve below; so does any arc touching a cued
+  // measure, which must not rise above the cue stave (user, Rutter Gloria
+  // m. 133).
+  const belowArc = (span: AcnScore['part']['spans'][number]): boolean => (pass.lowerSpans?.has(`${span.kind}:${span.from}:${span.to}`) ?? false) ||
+    flat.slice(eventIndex.get(span.from)!, eventIndex.get(span.to)! + 1).some(e => cueAt.has(e.measure.source.number));
   const spans = [...score.part.spans].sort((a, b) =>
     (eventIndex.get(a.to)! - eventIndex.get(a.from)!) - (eventIndex.get(b.to)! - eventIndex.get(b.from)!));
   for (const span of spans) {
     const covered = flat.slice(eventIndex.get(span.from)!, eventIndex.get(span.to)! + 1);
     const from = covered[0], to = covered.at(-1)!;
-    const below = pass.lowerSpans?.has(`${span.kind}:${span.from}:${span.to}`) ?? false;
+    const below = belowArc(span);
     const direction = below ? -1 : 1;
     const sideBounds = below ? lowerArcBounds : arcBounds;
     const arcY = (e: EventLayout): number => direction * y(e);
@@ -1247,8 +1492,14 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       const local = covered.filter(e => e.measure.system === system);
       if (!local.length) continue;
       const starts = from.measure.system === system, ends = to.measure.system === system;
-      const left = starts ? from.dots[0].x : system.left;
-      const right = ends ? to.dots.at(-1)!.x : system.right;
+      // Where one arc ends on the note the next arc on the same side starts
+      // from, both stop just short of that note's middle so they sit side by
+      // side instead of stacking (user, Rutter Gloria mm. 255-261 ties).
+      const middle = (e: EventLayout): number => (e.dots[0].x + e.dots.at(-1)!.x) / 2;
+      const chainedFrom = spans.some(other => other !== span && other.to === span.from && belowArc(other) === below);
+      const chainedTo = spans.some(other => other !== span && other.from === span.to && belowArc(other) === below);
+      const left = starts ? (chainedFrom ? middle(from) + chainGap : from.dots[0].x) : system.left;
+      const right = ends ? (chainedTo ? middle(to) - chainGap : to.dots.at(-1)!.x) : system.right;
       if (right <= left) continue;
       let startY = arcY(local[0]) - p.capsuleHeight / 2 - 5;
       let endY = arcY(local.at(-1)!) - p.capsuleHeight / 2 - 5;
@@ -1297,14 +1548,37 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       const initialBaseline = baseline;
       const target = shapes(system);
       const obstacles = sideBounds.get(system) ?? [];
-      // Only other arcs can displace an arc from the notes.
-      let moved: boolean;
-      do {
-        moved = false;
-        for (const box of obstacles) if (box.left < right && box.right > left && box.top < baseline + lowOffset + 2 && box.bottom > baseline - rise - 2) {
-          baseline = box.top - lowOffset - 5; moved = true;
+      // Only other arcs can displace an arc from the notes, and only as far as
+      // its own curve meets theirs: an arc with one low end is not lifted as
+      // if that end lay under the other arc (user, Rutter Gloria mm. 194-196,
+      // the slur from "glo" over the tie into m. 196).
+      const shapeY = (x: number): number => {
+        if (apex) return apexArcY(left, startY, apex.x, apex.y, right, endY, x);
+        const c1x = left + (right - left) / 3, c2x = right - (right - left) / 3;
+        const c1y = startY + (endY - startY) / 3 - rise, c2y = startY + (endY - startY) * 2 / 3 - rise;
+        let lo = 0, hi = 1;
+        for (let k = 0; k < 30; k++) {
+          const t = (lo + hi) / 2, m = 1 - t;
+          if (m ** 3 * left + 3 * m * m * t * c1x + 3 * m * t * t * c2x + t ** 3 * right < x) lo = t; else hi = t;
         }
-      } while (moved);
+        const t = (lo + hi) / 2, m = 1 - t;
+        return m ** 3 * startY + 3 * m * m * t * c1y + 3 * m * t * t * c2y + t ** 3 * endY;
+      };
+      let lift = 0;
+      for (let pass = 0; pass < 8; pass++) {
+        let need = 0;
+        for (const box of obstacles) {
+          if (box.left >= right || box.right <= left) continue;
+          const samples = box.curve ?? [{ x: box.left, y: box.top }, { x: (box.left + box.right) / 2, y: box.top }, { x: box.right, y: box.top }];
+          for (const sample of samples) {
+            if (sample.x <= left || sample.x >= right) continue;
+            need = Math.max(need, shapeY(sample.x) - lift - (sample.y - 5));
+          }
+        }
+        if (need <= 0) break;
+        lift += need;
+      }
+      baseline -= lift;
       const c1 = left + (right - left) / 3, c2 = right - (right - left) / 3;
       const thickness = 1.8;
       const leftY = startY + baseline - initialBaseline, rightY = endY + baseline - initialBaseline;
@@ -1420,13 +1694,20 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     }
     return [];
   });
+  const soundingTimes = flat.filter(e => e.event.kind === 'note').map(e => startTimes.get(e.measure)! + beats(e.event.onset));
+  const pairedHairpin = (segment: HairpinSegment): boolean => hairpinSegments.some(other => other !== segment && other.system === segment.system &&
+    ((other.to <= segment.from && !soundingTimes.some(t => t > other.to && t < segment.from)) ||
+     (segment.to <= other.from && !soundingTimes.some(t => t > segment.to && t < other.from))));
   for (const group of connectedDynamics) {
     const backing = group.wedge[0] as Extract<Shape, {kind: 'rect'}>;
     const wedgeCenter = backing.y + backing.height / 2;
-    // A single dynamic standing higher than the hairpin's own height does
-    // not pull it up; the hairpin stays low and may pair with its neighbors
-    // (Bogoroditse Devo m. 12, > into the m. 13 pp raised over a slur).
-    if (group.labels.length === 1 && group.labels[0].y < wedgeCenter) { group.segment.connected = false; continue; }
+    // A single dynamic standing a little higher than the hairpin lifts it
+    // level (user, Rutter Gloria m. 199, > into the m. 200 mp). One raised far
+    // above it, as over a slur, or a hairpin pairing with a neighbor, does
+    // not: the hairpin stays low and may pair with its neighbors (Bogoroditse
+    // Devo m. 12, > into the m. 13 pp raised over a slur).
+    if (group.labels.length === 1 && group.labels[0].y < wedgeCenter &&
+        (wedgeCenter - group.labels[0].y > hairpinLiftLimit || pairedHairpin(group.segment))) { group.segment.connected = false; continue; }
     if (group.labels.length === 1 && wedgeCenter < group.labels[0].y) {
       const box = group.boxes[0], lifted = box.y + wedgeCenter - group.labels[0].y;
       if (directionBoxes(group.segment.system).some(o => o.left < box.x + box.width + 2 && o.right > box.x - 2 && o.top < lifted + box.height + 2 && o.bottom > lifted - 2)) {
@@ -1590,10 +1871,13 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     const above = page.shapes.filter(shape => {
       if (!aboveStaffRoles.has(shape.role ?? '')) return false;
       const b = box(shape);
-      return !!b && b.bottom <= system.top + 0.01 && b.top > opening.top + staffHeight && b.left >= system.left - 4 && b.left < first.x + first.width;
+      return !!b && b.bottom <= system.top + 0.01 && b.bottom > opening.top + staffHeight && b.left >= system.left - 4 && b.left < first.x + first.width;
     });
     const highest = Math.min(...above.map(shape => box(shape)!.top));
     const shift = above.length ? meterBottom - highest : 0;
+    // A rehearsal box here steps right past a dynamic rather than rising
+    // back over the time signature (see clearRehearsalBoxes).
+    for (const shape of above) if (shape.role === 'rehearsal-box') shape.lowered = true;
     if (shift <= 0) continue;
     for (const shape of above) {
       if (shape.kind === 'text' || shape.kind === 'rect' || shape.kind === 'ellipse') shape.y += shift;
@@ -1607,11 +1891,11 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
         fill: '#ffffff', opacity: p.lyricBackgroundOpacity, role: `${shape.role}-background` });
     }
   }
-  for (const page of pages) clearRehearsalBoxes(page.shapes);
+  for (const page of pages) { attachDynamicModifiers(page.shapes, measureText, p.serifFont); clearRehearsalBoxes(page.shapes); }
   // Tempo and expression text moves right past any dynamic it would bump
   // into (Star Carol 11': "lightly" beside p), then paints in front of it.
   for (const page of pages) {
-    const dynamics = page.shapes.filter(shape => shape.role === 'dynamic-background').map(shape => box(shape)!);
+    const dynamics = page.shapes.filter(shape => shape.role === 'dynamic-background' || shape.role === 'dynamic-modifier-background').map(shape => box(shape)!);
     const texts = page.shapes.filter((shape): shape is Extract<Shape, { kind: 'text' }> =>
       shape.kind === 'text' && (shape.role === 'tempo' || shape.role === 'expression')).sort((a, b) => a.x - b.x);
     const placed: NonNullable<ReturnType<typeof box>>[] = [];
@@ -1638,14 +1922,36 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
         Math.abs(shape.x - (backing.x + backing.width / 2)) < 1e-6 && Math.abs(shape.y - (backing.y + backing.height / 2)) < 1e-6);
       const glyph = label && box(label);
       if (!label || !glyph) continue;
+      // A modifier word moves with its letters and sits next to the number
+      // (Rutter Gloria m. 221: "221", più, f).
+      const modifier = label.dynamicId ? page.shapes.filter(shape => shape.dynamicId === label.dynamicId && shape.role?.startsWith('dynamic-modifier')) : [];
+      const word = modifier.find(shape => shape.kind === 'text');
+      const extent = word ? { ...glyph, left: box(word)!.left - 2, top: Math.min(glyph.top, box(word)!.top), bottom: Math.max(glyph.bottom, box(word)!.bottom) } : glyph;
       for (const n of numbers) {
-        if (n.left < glyph.right && n.right + 2 > glyph.left && n.top < glyph.bottom && n.bottom > glyph.top) {
-          const shift = n.right + 2 - glyph.left;
+        if (n.left < extent.right && n.right + 2 > extent.left && n.top < extent.bottom && n.bottom > extent.top) {
+          const shift = n.right + 2 - extent.left;
           label.x += shift; backing.x += shift;
+          for (const shape of modifier) if (shape.kind === 'text' || shape.kind === 'rect') shape.x += shift;
           break;
         }
       }
     }
+  }
+  // A word qualifying a hairpin ("molto") is centered above its first
+  // segment, wherever earlier passes left the wedge (user, Rutter Gloria
+  // m. 254: mf < molto ff).
+  for (const h of score.part.hairpins ?? []) {
+    if (!h.text) continue;
+    const id = `${h.kind}:${absoluteTime(h.from)}:${absoluteTime(h.to)}`;
+    const first = pages.map(page => page.shapes.filter((shape): shape is Extract<Shape, {kind: 'line'}> => shape.kind === 'line' && shape.hairpinId === id))
+      .map((lines, i) => ({ i, lines: lines.filter(l => Math.min(l.y1, l.y2) <= Math.min(...lines.map(o => Math.min(o.y1, o.y2))) + 8) }))
+      .find(entry => entry.lines.length);
+    if (!first) continue;
+    const { lines } = first, page = pages[first.i];
+    const left = Math.min(...lines.map(l => Math.min(l.x1, l.x2))), right = Math.max(...lines.map(l => Math.max(l.x1, l.x2)));
+    const size = 14, width = measureText(h.text, size, p.serifFont), y = Math.min(...lines.map(l => Math.min(l.y1, l.y2))) - 4 - size / 2;
+    page.shapes.push({ kind: 'rect', x: (left + right) / 2 - width / 2 - 2, y: y - size / 2 - 1, width: width + 4, height: size + 2, fill: '#ffffff', opacity: p.lyricBackgroundOpacity, role: 'hairpin-text-background', hairpinId: id });
+    page.shapes.push({ kind: 'text', x: (left + right) / 2, y, text: h.text, size, fontFamily: p.serifFont, anchor: 'middle', italic: true, role: 'hairpin-text', hairpinId: id });
   }
   // Measure numbers (and any white backing) paint above dynamics and other marks.
   for (const page of pages) {
@@ -1672,10 +1978,11 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   // rehearsal letters, tempo and expression text, dynamics, hairpins, arcs)
   // move up by the cue's height, into the room reserved above the system.
   if (cueAt.size) {
-    const above = /^(measure-number|rehearsal|tempo|expression|dynamic|hairpin|crescendo|diminuendo|fermata|slur$|tie$|repeat-ending|ending-label)/;
-    // Only the first cue stave in the score shows a clef, whichever part it is
-    // (every cue is in treble clef).
-    let clefShown = aloneCount > 0;
+    const above = /^(section-title|measure-number|rehearsal|tempo|expression|dynamic|hairpin|crescendo|diminuendo|fermata|slur$|tie$|repeat-ending|ending-label)/;
+    // Only the first cue stave in the score shows a clef, whichever part it is,
+    // unless a later cue stave changes clef (a bass cue after treble ones, and
+    // back): then that stave shows its clef too.
+    let lastClef: Cue['clef'] | undefined = aloneCount ? alone[0].cue.clef : undefined;
     for (const system of systems) {
       const runs: CueRun[] = [];
       let current: CueRun | undefined;
@@ -1683,8 +1990,8 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
         const c = cueAt.get(m.source.number);
         if (!c) { current = undefined; continue; }
         if (!current || current.cue !== c.cue) {
-          current = { cue: c.cue, measures: [], staffTop: system.top, clef: !clefShown };
-          clefShown = true;
+          current = { cue: c.cue, measures: [], staffTop: system.top - system.cueTextRoom, clef: c.cue.clef !== lastClef };
+          lastClef = c.cue.clef;
           runs.push(current);
         }
         const dots = m.events.flatMap(e => e.dots).map(d => ({ beat: d.beat, x: d.x })).sort((a, b) => a.beat - b.beat);
@@ -1701,14 +2008,68 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       }
       const page = pages[system.page - 1];
       for (const run of runs) {
-        const x0 = run.measures[0].left - cuePrefixWidth(run.clef), x1 = run.measures.at(-1)!.right;
+        const x0 = run.measures[0].left - cuePrefixWidth(run.clef, run.cue.clef), x1 = run.measures.at(-1)!.right;
+        const rehearsals: Shape[] = [];
+        const besideGroups = new Map<string, Shape[]>();
         for (const shape of page.shapes) {
           if (!shape.role || !above.test(shape.role)) continue;
+          // The singer's own expression and tempo words stay beneath the cue.
+          if (system.cueTextRoom && (shape.role === 'expression' || shape.role === 'tempo')) continue;
+          // Measure numbers stay just above the ACN staff, as on any other
+          // staff (user, Rutter Gloria mm. 136, 143).
+          if (shape.role.startsWith('measure-number')) continue;
           const b = box(shape);
+          if (shape.beside) {
+            if (b && b.right >= x0 - 2 && b.left <= x1 + 2) besideGroups.set(shape.beside.id, [...(besideGroups.get(shape.beside.id) ?? []), shape]);
+            continue;
+          }
           if (!b || b.right < x0 - 2 || b.left > x1 + 2 || b.bottom > system.top + 1 || b.top < system.top - 150) continue;
-          translateShape(shape, -cueMetrics.lift);
+          // Boxed rehearsal numbers are the one mark allowed above the cue
+          // (user); they sit a little farther above its top line than above
+          // an ACN staff.
+          if (shape.role === 'rehearsal' || shape.role === 'rehearsal-box') { rehearsals.push(shape); continue; }
+          translateShape(shape, -cueMetrics.lift - system.cueTextRoom);
         }
-        page.shapes.push(...cueRunShapes(run, beatUnit, measureText, p.serifFont, cueMetrics.below, true));
+        // A cue opening the staff starts its first word just right of the
+        // measure number, which stays above the ACN staff; the cue does not
+        // rise (user, Rutter Gloria mm. 129, 143).
+        if (run.measures[0].left === system.measures[0].x) {
+          const number = page.shapes.find(shape => shape.role === 'measure-number' && Math.abs((shape as { y: number }).y - (system.top - p.measureNumberGap)) < 1);
+          if (number?.kind === 'text') {
+            const width = measureText(number.text, number.size, number.fontFamily ?? p.serifFont);
+            run.clearLeft = number.x + (number.anchor === 'middle' ? width / 2 : number.anchor === 'end' ? 0 : width) + 3;
+          }
+        }
+        const cueShapes = cueRunShapes(run, beatUnit, measureText, p.serifFont, cueMetrics.below, true);
+        page.shapes.push(...cueShapes);
+        // A dynamic above its note that meets the cue moves beside the note.
+        const cueBoxes = cueShapes.map(shape => box(shape)).filter((b): b is NonNullable<typeof b> => !!b);
+        for (const group of besideGroups.values()) {
+          const meets = group.some(shape => {
+            const b = box(shape);
+            return b && b.right > b.left && cueBoxes.some(c => c.left < b.right && c.right > b.left && c.top < b.bottom && c.bottom > b.top);
+          });
+          const letters = group.find(shape => shape.role === 'dynamic');
+          if (!meets || !letters || letters.kind !== 'text') continue;
+          const dx = letters.beside!.x - letters.x, dy = letters.beside!.y - letters.y;
+          for (const shape of group) { translateShape(shape, dy); if (shape.kind === 'text' || shape.kind === 'rect') shape.x += dx; }
+        }
+        const cueTop = Math.min(...cueShapes.filter(shape => shape.kind === 'line' && shape.role === 'cue-staff').map(shape => (shape as { y1: number }).y1));
+        for (const shape of rehearsals) translateShape(shape, cueTop - system.top - cueRehearsalLift);
+        // A box that meets the cue's part name steps just right of it.
+        for (const frame of rehearsals) {
+          if (frame.kind !== 'rect') continue;
+          const letter = rehearsals.find(shape => shape.kind === 'text' && Math.abs(shape.x - (frame.x + frame.width / 2)) < 1e-6);
+          for (const label of cueShapes) {
+            if (label.kind !== 'text' || label.role !== 'cue-label') continue;
+            const right = label.x + measureText(label.text, label.size, label.fontFamily ?? p.serifFont);
+            const top = label.y - label.size / 2, bottom = label.y + label.size / 2;
+            if (frame.x > right + 4 || frame.x + frame.width < label.x - 4 || frame.y > bottom || frame.y + frame.height < top) continue;
+            const shift = right + 4 - frame.x;
+            frame.x += shift;
+            if (letter && letter.kind === 'text') letter.x += shift;
+          }
+        }
       }
       if (runs.length) page.description = `${page.description ?? ''} A small traditional staff above the ACN staff shows ${[...new Set(runs.map(r => r.cue.name))].join(' and ')} as a cue.`.trim();
     }
