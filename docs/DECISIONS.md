@@ -452,3 +452,27 @@ Affected hairpins: Gloria mm. 199, 211, 250–251 and 254; No Small Wonder page 
 
 **Consequence:** Of the current scores only Go Where I Send Thee m. 79 changes (checked by rendering every score's layout before and after).
 
+
+## D-068 — Enclosed high syllables keep the word baseline
+
+**Decision:** Refines D-033 and D-058. A run of syllables that would rise above its word's baseline stays on the shared baseline when lower syllables enclose it on both sides, so it touches neither end of the word. Raised syllables at the start or end of a word still take their own height.
+
+**Reason:** User, Bogoroditse Devo m. 20 "RAH-du-i-sya": "i" on E4, a major third above "du" on C4 and followed by "sya" on D4, rose alone and broke the word. The user asked for every syllable to stay level with "du".
+
+## D-069 — Text beside a dynamic shares its baseline
+
+**Decision:** Tempo or expression text that moves right to clear a dynamic (ACN-SPEC §7) also moves up or down to the dynamic's baseline, unless that would put it on a note.
+
+**Reason:** User, Bogoroditse Devo m. 21: "explosivo" beside *ff* sat lower than the dynamic's letters. Star Carol m. 11' ("lightly" beside *p*) follows the same rule.
+
+## D-070 — One-off lyric raise
+
+**Decision:** At the user's request, a lyric may carry `raise`, a number of pitch spaces by which that syllable moves up after automatic placement. Like `newSystem` (D-039), it is a one-off exception to score-wide layout, used only where the user asks.
+
+**Reason:** User, Bogoroditse Devo m. 24: "spa" should sit about halfway between "KOH" and "SAH". The user chose a one-off over a general rule. AGENTS.md now names both exceptions.
+
+## D-071 — Unstress mark
+
+**Decision:** The user asked how to notate a de-emphasized syllable (Rutter Gloria m. 77, "vo-lun-TA-tis.") and asked to see the unstress mark in the score. New semantic flag `unstress: true` on sung events, validated as a boolean. It is drawn as a small black cup, open at the top (12 × 5 units, about a tenuto's width), centered over the note's dots. Articulations stack upward: staccato, tenuto, unstress, accent. Size and gap are provisional, pending the user's review.
+
+**Consequence:** Gloria mm. 77 and 123 "tis." and mm. 169 and 177 "bi" carry the mark in both voices. No other score uses it.

@@ -80,8 +80,10 @@ function wavyLine(x0: number, y0: number, x1: number, y1: number, amplitude: num
   const upper = edge(-stroke / 2), lower = edge(stroke / 2).reverse();
   return `M ${upper[0]} L ${[...upper.slice(1), ...lower].join(' L ')} Z`;
 }
-/** Height that a note's articulations (staccato, tenuto, then accent, upward) add above its capsule. */
-const articulationHeight = (e: ScoreEvent): number => (e.staccato ? staccatoRoom : 0) + (e.tenuto ? tenutoRoom : 0) + (e.accent ? accentGap + accentHeight : 0);
+/** Unstress cup (˘): width, depth, stroke, and gap above the capsule or the mark below it (provisional, about a tenuto's width). */
+const unstressWidth = 12, unstressDepth = 5, unstressStroke = 1.6, unstressGap = 3.5, unstressRoom = unstressGap + unstressDepth + unstressStroke / 2;
+/** Height that a note's articulations (staccato, tenuto, unstress, then accent, upward) add above its capsule. */
+const articulationHeight = (e: ScoreEvent): number => (e.staccato ? staccatoRoom : 0) + (e.tenuto ? tenutoRoom : 0) + (e.unstress ? unstressRoom : 0) + (e.accent ? accentGap + accentHeight : 0);
 /** Clear horizontal space between adjoining paired hairpins. */
 const hairpinPairGap = 10;
 /** The 12-unit hairpin backing may overlap an arc this much; the wedge (at most ±4) still clears it. */
@@ -105,6 +107,16 @@ function wordBaselines(offsets: number[], semitoneStep: number): number[] {
   offsets.forEach((o, i) => run.push(i && Math.abs(o - offsets[i - 1]) < limit - eps ? run[i - 1] : i));
   const lowRuns = new Set(offsets.flatMap((o, i) => o === low ? [run[i]] : []));
   const rises = offsets.map((o, i) => low - o > limit + eps || (low - o > limit - eps && !lowRuns.has(run[i])));
+  // Raised syllables enclosed by lower ones on both sides, touching neither
+  // end of the word, stay on the shared baseline (user, Bogoroditse Devo
+  // m. 20 "RAH-du-i-sya": "i" on E4 between C4 and D4 stays level with "du").
+  for (let a = 0; a < rises.length; a++) {
+    if (!rises[a]) continue;
+    let b = a;
+    while (b + 1 < rises.length && rises[b + 1]) b++;
+    if (a > 0 && b < rises.length - 1) rises.fill(false, a, b + 1);
+    a = b;
+  }
   const high = offsets.filter((_, i) => rises[i]);
   const highBaseline = high.length ? Math.max(...high) : low;
   return offsets.map((_, i) => rises[i] ? highBaseline : low);
@@ -341,7 +353,7 @@ export function layoutMusic(input: AcnScore, p: LayoutSettings, measureText: Mea
   const lyricOwners = new Map<string, number>();
   plans.forEach((plan, i) => plan.lyrics.forEach(span => { if (!lyricOwners.has(lyricKey(span.first))) lyricOwners.set(lyricKey(span.first), i); }));
   const ownedLyrics = plans.map((plan, i) => new Set(plan.lyrics.filter(span => lyricOwners.get(lyricKey(span.first)) === i).map(span => span.first.event.id)));
-  const musical = (shape: Shape): boolean => !!shape.role && /^(capsule|sung-|rest-|word-divider|syllable-divider|sustain-divider|breath-(mark|paren)|fermata-|accent|staccato|tenuto|fall$|slur$|tie$|lyric|dynamic|hairpin|crescendo$|diminuendo$|tempo$|expression$|rehearsal(-box)?$)/.test(shape.role);
+  const musical = (shape: Shape): boolean => !!shape.role && /^(capsule|sung-|rest-|word-divider|syllable-divider|sustain-divider|breath-(mark|paren)|fermata-|accent|staccato|tenuto|unstress|fall$|slur$|tie$|lyric|dynamic|hairpin|crescendo$|diminuendo$|tempo$|expression$|rehearsal(-box)?$)/.test(shape.role);
   for (const [pageIndex, page] of primary.entries()) {
     let all = rendered.flatMap((pages, voice) => pages[pageIndex].shapes.filter(shape =>
       (voice === 0 || musical(shape)) && (!shape.role?.startsWith('lyric') || !shape.eventId || ownedLyrics[voice].has(shape.eventId))));
@@ -1205,10 +1217,26 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
         opacity: p.lyricBackgroundOpacity, role: 'tenuto-background', eventId: e.event.id });
       target.push({ kind: 'rect', x: cx - tenutoLength / 2, y: top, width: tenutoLength, height: tenutoThickness, fill: '#000000', role: 'tenuto', eventId: e.event.id });
     }
+    // An unstress mark: a small cup, open at the top, above any staccato or
+    // tenuto, centered over the note's dots (user, Rutter Gloria m. 77 "tis.").
+    if (e.event.unstress) {
+      const cx = (e.dots[0].x + e.dots.at(-1)!.x) / 2;
+      const bottom = y(e) - p.capsuleHeight / 2 - (e.event.staccato ? staccatoRoom : 0) - (e.event.tenuto ? tenutoRoom : 0) - unstressGap - unstressStroke / 2;
+      const top = bottom - unstressDepth, rx = unstressWidth / 2, ry = unstressDepth, t = unstressStroke;
+      target.push({ kind: 'rect', x: cx - rx - 1.5 - t / 2, y: top - 1.5, width: unstressWidth + t + 3, height: unstressDepth + t + 3, fill: '#ffffff',
+        opacity: p.lyricBackgroundOpacity, role: 'unstress-background', eventId: e.event.id });
+      // Line segments rather than arcs, so generic path bounds stay exact.
+      const half = (a: number, b: number, reverse: boolean): string[] => Array.from({ length: 13 }, (_, i) => {
+        const angle = Math.PI * (reverse ? 12 - i : i) / 12;
+        return `${(cx - a * Math.cos(angle)).toFixed(2)} ${(top + b * Math.sin(angle)).toFixed(2)}`;
+      });
+      const outer = half(rx + t / 2, ry + t / 2, false), inner = half(rx - t / 2, ry - t / 2, true);
+      target.push({ kind: 'path', d: `M ${outer[0]} L ${[...outer.slice(1), ...inner].join(' L ')} Z`, fill: '#000000', role: 'unstress', eventId: e.event.id });
+    }
     // An accent: a traditional ">" just above the capsule (above any
     // staccato dot, as in traditional notation), over the note's first dot.
     if (e.event.accent) {
-      const x = e.dots[0].x, bottom = y(e) - p.capsuleHeight / 2 - accentGap - (e.event.staccato ? staccatoRoom : 0) - (e.event.tenuto ? tenutoRoom : 0), top = bottom - accentHeight, thick = 1.3;
+      const x = e.dots[0].x, bottom = y(e) - p.capsuleHeight / 2 - accentGap - (e.event.staccato ? staccatoRoom : 0) - (e.event.tenuto ? tenutoRoom : 0) - (e.event.unstress ? unstressRoom : 0), top = bottom - accentHeight, thick = 1.3;
       target.push({ kind: 'rect', x: x - accentWidth / 2 - 1.5, y: top - 1.5, width: accentWidth + 3, height: accentHeight + 3, fill: '#ffffff',
         opacity: p.lyricBackgroundOpacity, role: 'accent-background', eventId: e.event.id });
       target.push({ kind: 'path', d: `M ${x - accentWidth / 2} ${top} L ${x + accentWidth / 2} ${top + accentHeight / 2} L ${x - accentWidth / 2} ${bottom} L ${x - accentWidth / 2} ${bottom - thick} L ${x + accentWidth / 2 - 2.2 * thick} ${top + accentHeight / 2} L ${x - accentWidth / 2} ${top + thick} Z`,
@@ -1271,6 +1299,9 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     const center = pair.length === 2 ? (pair[0].x + pair[1].x) / 2 : e.dots[0].x;
     return center - lyricInset(e);
   };
+  // A lyric's one-off raise, in pitch spaces, applied after all automatic
+  // placement (user, Bogoroditse Devo m. 24 "spa"; see AGENTS.md).
+  for (const span of lyrics) span.lyricOffset -= (span.first.event.lyrics[0].raise ?? 0) * p.semitoneStep;
   for (const span of lyrics) {
     const first = span.first, lyric = first.event.lyrics[0];
     const involved = [...new Set(span.events.map(e => e.measure.system))];
@@ -2052,15 +2083,36 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     const dynamics = page.shapes.filter(shape => shape.role === 'dynamic-background' || shape.role === 'dynamic-modifier-background').map(shape => box(shape)!);
     const texts = page.shapes.filter((shape): shape is Extract<Shape, { kind: 'text' }> =>
       shape.kind === 'text' && (shape.role === 'tempo' || shape.role === 'expression')).sort((a, b) => a.x - b.x);
+    const dynamicLabels = page.shapes.filter(shape => shape.role === 'dynamic-background' || shape.role === 'dynamic-modifier-background').map(backing => {
+      const id = backing.dynamicId, b = box(backing)!;
+      return page.shapes.find((shape): shape is Extract<Shape, { kind: 'text' }> => shape.kind === 'text' && shape.role === 'dynamic' &&
+        (id ? shape.dynamicId === id : Math.abs(shape.x - (b.left + b.right) / 2) < 1e-6 && Math.abs(shape.y - (b.top + b.bottom) / 2) < 1e-6));
+    });
+    // Dots stand for their capsules, which reach capsuleHeight / 2 past each dot center.
+    const notes = page.shapes.filter(shape => shape.kind === 'ellipse').map(shape => box(shape)!)
+      .map(b => ({ left: b.left - 4, right: b.right + 4, top: (b.top + b.bottom) / 2 - p.capsuleHeight / 2, bottom: (b.top + b.bottom) / 2 + p.capsuleHeight / 2 }));
     const placed: NonNullable<ReturnType<typeof box>>[] = [];
     for (const text of texts) {
+      let beside: Extract<Shape, { kind: 'text' }> | undefined;
       for (let moved = true; moved;) {
         moved = false;
         const b = box(text)!;
-        for (const o of [...dynamics, ...placed]) {
+        for (const [i, o] of [...dynamics, ...placed].entries()) {
           if (o.left < b.right + 2 && o.right > b.left - 2 && o.top < b.bottom && o.bottom > b.top) {
-            text.x += o.right + 4 - b.left; moved = true; break;
+            text.x += o.right + 4 - b.left; moved = true; beside = dynamicLabels[i]; break;
           }
+        }
+      }
+      // Text moved beside a dynamic shares its baseline (user, Bogoroditse
+      // Devo m. 21: ff explosivo), unless that would put it on a note.
+      if (beside) {
+        const shift = beside.y + (beside.size - text.size) * 0.35 - text.y, b = box(text)!;
+        const to = { ...b, top: b.top + shift, bottom: b.bottom + shift };
+        if (shift && !notes.some(n => n.left < to.right && n.right > to.left && n.top < to.bottom && n.bottom > to.top)) {
+          const backing = page.shapes.find(shape => shape.kind === 'rect' && shape.role === `${text.role}-background` &&
+            Math.abs(shape.y + shape.height / 2 - text.y) < 1e-6 && shape.x <= b.left && shape.x + shape.width >= b.left);
+          text.y += shift;
+          if (backing?.kind === 'rect') backing.y += shift;
         }
       }
       placed.push(box(text)!);

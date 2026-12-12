@@ -352,6 +352,10 @@ test('a syllable more than a minor third above the rest of its word, or a minor 
   const third = shapes(draw(small([[[1.5, 59, 'won', 'begin'], [0.5, 55, 'der', 'end'], [2, 57, 'the']]])));
   const yt = text => third.find(x => x.role === 'lyric' && x.text === text).y;
   assert.ok(yt('won') < yt('der'), 'a major third (B3 over G3) splits: "won" rises under its own note');
+  // Bogoroditse Devo m20: "i" (E4) between "du" (C4) and "sya" (D4) stays on the word baseline.
+  const inner = shapes(draw(small([[[1, 60, 'RAH', 'begin'], [1, 60, 'du', 'middle'], [1, 64, 'i', 'middle'], [1, 62, 'sya', 'end']]])));
+  const yi = text => inner.find(x => x.role === 'lyric' && x.text === text).y;
+  assert.ok(['RAH', 'du', 'sya'].every(t => yi(t) === yi('i')), 'a high syllable enclosed by lower ones keeps the word baseline');
 });
 
 test('two-dot capsules across barlines tighten only as far as lyrics allow', () => {
@@ -395,6 +399,19 @@ test('saved lyrics reject local presentation overrides', () => {
     Object.assign(s.part.measures[0].events[0].lyrics[0], field);
     assert.throws(() => draw(s), /presentation overrides belong in a score-wide \.acn-layout\.json/);
   }
+});
+
+test('a user-requested lyric raise lifts only that syllable by pitch spaces (Bogoroditse Devo m. 24 "spa")', () => {
+  const build = raise => {
+    const s = small([[[2, 60, 'spa', 'begin'], [2, 57, 'SAH', 'end']]]);
+    if (raise !== undefined) s.part.measures[0].events[0].lyrics[0].raise = raise;
+    const all = shapes(draw(s));
+    return text => all.find(x => x.role === 'lyric' && x.text === text).y;
+  };
+  const plain = build(), raised = build(1.5);
+  assert.ok(Math.abs(plain('spa') - raised('spa') - 1.5 * settings.semitoneStep) < 1e-6, '"spa" rises 1.5 pitch spaces');
+  assert.equal(raised('SAH'), plain('SAH'), 'its neighbor stays put');
+  assert.throws(() => build('high'), /raise must be a number/);
 });
 
 test('word placement is independent of measure numbers, event IDs, and text', () => {
@@ -1209,6 +1226,9 @@ test('expression text moves right of a dynamic it would bump into and paints in 
   assert.ok(!overlapsVertically || text.x >= backing.x + backing.width, 'text starts after the dynamic');
   const last = i => Math.max(...page.shapes.flatMap((x, j) => i(x) ? [j] : []));
   assert.ok(page.shapes.indexOf(text) > last(x => x.role?.startsWith('dynamic')), 'text is drawn after the dynamic');
+  // Bogoroditse Devo m. 21: "explosivo" beside ff shares its baseline.
+  const letters = page.shapes.find(x => x.role === 'dynamic');
+  assert.ok(Math.abs((text.y + text.size * 0.35) - (letters.y + letters.size * 0.35)) < 1e-6, 'text shares the dynamic\'s baseline');
 });
 
 test('condenseRests: "all" also condenses whole-measure rests after singing begins; partial rests stay full', () => {
@@ -1709,6 +1729,31 @@ test('a tenuto draws a short line just above its note\'s capsule, centered over 
   assert.ok(both.find(x => x.role === 'tenuto').y + 1.8 < both.find(x => x.role === 'staccato').y - both.find(x => x.role === 'staccato').rx, 'a tenuto sits above a staccato dot');
   s.part.measures[1].events[0].tenuto = 'yes';
   assert.throws(() => draw(s), /tenuto must be a boolean/);
+});
+
+test('an unstress mark draws a small cup above its note, centered over its dots, above a tenuto and below a dynamic (Rutter Gloria m. 77 "tis.")', () => {
+  const s = small([[[2, 57, 'ta', 'begin'], [2, 57, 'tis.', 'end']], [[4, 62, 'a']]]);
+  s.part.measures[0].events[1].unstress = true;
+  s.part.measures[0].directions = [{ kind: 'dynamic', onset: rational(1, 2), text: 'p' }];
+  const plain = structuredClone(s);
+  delete plain.part.measures[0].events[1].unstress;
+  const all = shapes(draw(s)), before = shapes(draw(plain));
+  const mark = all.find(x => x.role === 'unstress');
+  const xs = mark.d.match(/-?[\d.]+/g).map(Number).filter((_, i) => i % 2 === 0);
+  const ys = mark.d.match(/-?[\d.]+/g).map(Number).filter((_, i) => i % 2 === 1);
+  const dots = all.filter(x => isDot(x) && x.eventId === 'm1e2');
+  assert.ok(Math.abs((Math.min(...xs) + Math.max(...xs)) / 2 - (dots[0].x + dots.at(-1).x) / 2) < 0.05, 'centered over the note\'s dots');
+  const capsuleTop = dots[0].y - settings.capsuleHeight / 2;
+  assert.ok(Math.max(...ys) < capsuleTop && Math.max(...ys) > capsuleTop - 6, 'just above the capsule');
+  assert.ok(ys[0] < ys[6], 'open at the top: its ends are higher than its middle');
+  const fY = shapes => shapes.find(x => x.role === 'dynamic').y;
+  assert.ok(fY(all) < fY(before) - 4, 'the dynamic rises above it');
+  s.part.measures[0].events[1].tenuto = true;
+  const both = shapes(draw(s)), tenuto = both.find(x => x.role === 'tenuto');
+  const ys2 = both.find(x => x.role === 'unstress').d.match(/-?[\d.]+/g).map(Number).filter((_, i) => i % 2 === 1);
+  assert.ok(Math.max(...ys2) < tenuto.y, 'the cup sits above a tenuto');
+  s.part.measures[1].events[0].unstress = 'yes';
+  assert.throws(() => draw(s), /unstress must be a boolean/);
 });
 
 test('a fall draws a wavy line descending beneath its capsule across the note, and its lyric moves down to clear it (Go Where I Send Thee m. 51 "I")', () => {

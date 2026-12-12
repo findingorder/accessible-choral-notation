@@ -18,6 +18,8 @@ export interface Lyric {
   verse: number;
   text: string;
   syllabic: 'single' | 'begin' | 'middle' | 'end';
+  /** One-off upward nudge in pitch spaces, only where the user asks for one (Bogoroditse Devo m. 24 "spa"). */
+  raise?: number;
 
 }
 export interface ScoreEvent {
@@ -36,6 +38,8 @@ export interface ScoreEvent {
   staccato?: boolean;
   /** A tenuto on this sung note: a short horizontal line above its capsule, centered over its dots. */
   tenuto?: boolean;
+  /** An unstress mark on this sung note: a small cup (˘) above its capsule, centered over its dots. */
+  unstress?: boolean;
   /** A fall: the voice slides down off this sung note, drawn as a wavy line descending beneath its capsule. */
   fall?: boolean;
   onset: Rational;

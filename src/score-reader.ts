@@ -41,6 +41,7 @@ export function parseScore(value: unknown): AcnScore {
       requireValue(e.accent === undefined || (e.kind === 'note' && typeof e.accent === 'boolean'), `event ${e.id}: accent must be a boolean on a sung note`);
       requireValue(e.staccato === undefined || (e.kind === 'note' && typeof e.staccato === 'boolean'), `event ${e.id}: staccato must be a boolean on a sung note`);
       requireValue(e.tenuto === undefined || (e.kind === 'note' && typeof e.tenuto === 'boolean'), `event ${e.id}: tenuto must be a boolean on a sung note`);
+      requireValue(e.unstress === undefined || (e.kind === 'note' && typeof e.unstress === 'boolean'), `event ${e.id}: unstress must be a boolean on a sung note`);
       requireValue(e.fall === undefined || (e.kind === 'note' && typeof e.fall === 'boolean'), `event ${e.id}: fall must be a boolean on a sung note`);
       fraction(e.onset, `event ${e.id} onset`);
       fraction(e.duration, `event ${e.id} duration`, true);
@@ -50,7 +51,8 @@ export function parseScore(value: unknown): AcnScore {
       requireValue(Array.isArray(e.lyrics) && e.lyrics.length <= 1, `event ${e.id}: only one lyric verse is supported`);
       for (const lyric of e.lyrics) requireValue(lyric && typeof lyric.text === 'string' && !/[\r\n]/.test(lyric.text) && lyric.verse === 1 && ['single', 'begin', 'middle', 'end'].includes(lyric.syllabic), `event ${e.id} lyric`);
       if (e.kind === 'rest') requireValue(e.lyrics.length === 0, `rest ${e.id} cannot carry lyrics`);
-      for (const lyric of e.lyrics) requireValue(Object.keys(lyric).every(key => ['verse', 'text', 'syllabic'].includes(key)), `event ${e.id}: lyrics contain only verse, text, and syllabic; presentation overrides belong in a score-wide .acn-layout.json file`);
+      for (const lyric of e.lyrics) requireValue(Object.keys(lyric).every(key => ['verse', 'text', 'syllabic', 'raise'].includes(key)), `event ${e.id}: lyrics contain only verse, text, syllabic, and a user-requested raise; other presentation overrides belong in a score-wide .acn-layout.json file`);
+      for (const lyric of e.lyrics) requireValue(lyric.raise === undefined || (typeof lyric.raise === 'number' && Number.isFinite(lyric.raise)), `event ${e.id} lyric raise must be a number of pitch spaces`);
     }
     requireValue(equalTime(cursor, m.duration), `measure ${m.number} events do not fill its duration`);
     requireValue(typeof m.startRepeat === 'boolean' && ['normal', 'end', 'double'].includes(m.endBarline), `measure ${m.number} barline`);
