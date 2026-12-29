@@ -7,7 +7,8 @@
 // - Tied notes sound as one note. Each voice has its own channel.
 // - Tempo comes from the first metronome mark (default quarter = 100). Tempo
 //   words (rit., a tempo) are not interpreted.
-// - A fermata holds its note or rest for 1.75 times its length, delaying what follows.
+// - A fermata holds its note or rest for 1.75 times its length (a short
+//   fermata 1.35 times), delaying what follows.
 // - A breath shortens the note before it slightly; durations are otherwise exact.
 // - Textual dynamics set loudness; hairpins ramp toward the dynamic at their
 //   end, or by about one dynamic level when none follows.
@@ -18,7 +19,7 @@ import type { AcnScore, Hairpin, Rational, ScoreMeasure } from './score.js';
 export const ticksPerQuarter = 480;
 /** General MIDI program 53 ("Choir Aahs"), zero-based. */
 export const choirProgram = 52;
-const fermataHold = 0.75;
+const fermataHold = 0.75, shortFermataHold = 0.35;
 const breathGap = 1 / 16;
 const dynamicVelocity: Record<string, number> = { ppp: 30, pp: 42, p: 56, mp: 70, mf: 84, f: 98, ff: 110, fff: 122 };
 const defaultVelocity = 84, hairpinStep = 14;
@@ -26,7 +27,7 @@ const defaultVelocity = 84, hairpinStep = 14;
 const value = (r: Rational): number => r.numerator / r.denominator;
 
 interface Voice { measures: ScoreMeasure[]; spans: AcnScore['part']['spans'] }
-interface Note { channel: number; pitch: number; start: number; end: number; fermata: boolean; breath: boolean }
+interface Note { channel: number; pitch: number; start: number; end: number; fermata: boolean | 'short'; breath: boolean }
 interface MidiEvent { tick: number; order: number; bytes: number[] }
 
 export interface MidiOptions { program?: number }
@@ -46,7 +47,7 @@ export function scoreToMidi(score: AcnScore, options: MidiOptions = {}): Uint8Ar
 
   // Collect notes in whole-note time, joining ties into single notes.
   const notes: Note[] = [];
-  const heldRests: { start: number; end: number }[] = [];
+  const heldRests: { start: number; end: number; fermata: boolean | 'short' }[] = [];
   voices.forEach((voice, channel) => {
     const tieTargets = new Map(voice.spans.filter(s => s.kind === 'tie').map(s => [s.to, s.from]));
     const byId = new Map<string, Note>();
@@ -54,15 +55,15 @@ export function scoreToMidi(score: AcnScore, options: MidiOptions = {}): Uint8Ar
       if (i < firstSung) return;
       for (const e of m.events) {
         const start = starts[i] + value(e.onset) - origin, end = start + value(e.duration);
-        if (e.kind === 'rest' && e.fermata) heldRests.push({ start, end });
+        if (e.kind === 'rest' && e.fermata) heldRests.push({ start, end, fermata: e.fermata });
         if (e.kind !== 'note' || !e.pitch) continue;
         const tiedFrom = tieTargets.get(e.id), previous = tiedFrom ? byId.get(tiedFrom) : undefined;
         if (previous && previous.pitch === e.pitch.midi) {
-          previous.end = end; previous.fermata ||= !!e.fermata; previous.breath = !!e.breathAfter;
+          previous.end = end; previous.fermata = previous.fermata || (e.fermata ?? false); previous.breath = !!e.breathAfter;
           byId.set(e.id, previous);
           continue;
         }
-        const note: Note = { channel, pitch: e.pitch.midi, start, end, fermata: !!e.fermata, breath: !!e.breathAfter };
+        const note: Note = { channel, pitch: e.pitch.midi, start, end, fermata: e.fermata ?? false, breath: !!e.breathAfter };
         notes.push(note); byId.set(e.id, note);
       }
     });
@@ -71,7 +72,7 @@ export function scoreToMidi(score: AcnScore, options: MidiOptions = {}): Uint8Ar
   // Fermatas add time at the end of their note or rest; later music is delayed.
   // Simultaneous holds in several voices delay the music once, by the longest.
   const holds = new Map<number, number>();
-  for (const n of [...notes.filter(n => n.fermata), ...heldRests]) holds.set(n.end, Math.max(holds.get(n.end) ?? 0, fermataHold * (n.end - n.start)));
+  for (const n of [...notes.filter(n => n.fermata), ...heldRests]) holds.set(n.end, Math.max(holds.get(n.end) ?? 0, (n.fermata === 'short' ? shortFermataHold : fermataHold) * (n.end - n.start)));
   const tick = (t: number): number => {
     let extra = 0;
     for (const [at, hold] of holds) if (at <= t + 1e-9) extra += hold;

@@ -615,15 +615,16 @@ test('breaths end capsules, reserve space, and stay with their preceding notes a
     for (const mark of marks) {
       const dots = pages[0].shapes.filter(shape => isDot(shape) && shape.eventId === mark.eventId);
       const inset = Math.max(p.capsuleHeight / 2, p.dotRadius + p.capsuleEndPadding);
-      assert.equal(mark.text, ',');
-      assert.equal(mark.fill, '#000000');
-      assert.ok(mark.size > p.lyricSize);
-      assert.ok(mark.x > dots.at(-1).x + inset);
-      const right = mark.x + measureText(mark.text, mark.size, mark.fontFamily);
-      assert.ok(right < p.width - p.margin, 'comma fits before the end barline');
+      assert.equal(mark.kind, 'line', 'a breath is a short caesura stroke');
+      assert.equal(mark.color, '#000000');
+      assert.ok(mark.x2 > mark.x1 && mark.y2 < mark.y1, 'the stroke rises to the right');
+      assert.ok(mark.y1 - mark.y2 > p.capsuleHeight, 'taller than a capsule');
+      assert.ok(mark.x1 > dots.at(-1).x + inset);
+      const right = mark.x2;
+      assert.ok(right < p.width - p.margin, 'caesura fits before the end barline');
       if (mark.eventId === events[0].id) {
         const next = pages[0].shapes.find(shape => isDot(shape) && shape.eventId === events[1].id);
-        assert.ok(right < next.x - inset, 'comma clears the next capsule');
+        assert.ok(right < next.x - inset, 'caesura clears the next capsule');
       }
     }
   }
@@ -635,18 +636,18 @@ test('breaths end capsules, reserve space, and stay with their preceding notes a
   assert.throws(() => draw(rest), /breathAfter/);
 });
 
-test('parenthesized breaths enclose the comma in parentheses and reserve room for them', () => {
+test('parenthesized breaths enclose the caesura in parentheses and reserve room for them', () => {
   const s = small([[[2, 60, 'sing'], [2, 60, 'again']], [[4, 62, 'next']]]);
   const events = s.part.measures.flatMap(m => m.events);
   events[0].breathAfter = 'parenthesized';
   const p = { ...settings, musicMeasuresPerSystem: 1, systems: 1 };
   const shapes = draw(s, p)[0].shapes;
-  const comma = shapes.find(shape => shape.role === 'breath-mark');
+  const stroke = shapes.find(shape => shape.role === 'breath-mark');
   const parens = shapes.filter(shape => shape.role === 'breath-paren');
-  assert.equal(comma.text, ',');
+  assert.equal(stroke.kind, 'line');
   assert.deepEqual(parens.map(shape => shape.text), ['(', ')']);
-  assert.ok(parens.every(shape => shape.eventId === events[0].id && shape.fill === '#000000' && shape.size < comma.size));
-  assert.ok(parens[0].x < comma.x && comma.x < parens[1].x);
+  assert.ok(parens.every(shape => shape.eventId === events[0].id && shape.fill === '#000000'));
+  assert.ok(parens[0].x < stroke.x1 && stroke.x2 <= parens[1].x);
   const inset = Math.max(p.capsuleHeight / 2, p.dotRadius + p.capsuleEndPadding);
   const next = shapes.find(shape => isDot(shape) && shape.eventId === events[1].id);
   assert.ok(parens[1].x + measureText(')', parens[1].size, parens[1].fontFamily) < next.x - inset, 'closing parenthesis clears the next capsule');
@@ -755,6 +756,54 @@ test('independent voices validate their own rhythms, share bars, and cannot be s
   const missingBeat = structuredClone(s);
   missingBeat.part.additionalVoices[0].measures[0].events.pop();
   assert.throws(() => parseScore(missingBeat), /do not fill/);
+});
+
+test('connectors draw arrows, break capsules without ending syllables, and lower-voice rests merge into the first voice', () => {
+  // Unison C, then the upper voice rises while the lower stays; both then rest.
+  const s = small([[[4, 60, 'Ah']], [[4, 64]], [[2, 64], [2, null]], [[4, 60, 'la']]]);
+  s.source = { file: 'score.pdf', sha256: 'fixture', format: 'PDF', version: '1.4' };
+  const lower = small([[[4, 60, 'Ah']], [[4, 60]], [[2, 60], [2, null]], [[4, 60, 'la']]]).part;
+  lower.measures.forEach(m => m.events.forEach(e => { e.id = 'lower-' + e.id; }));
+  s.part.spans = [{ kind: 'connector', from: 'm1e1', to: 'm2e1' }];
+  lower.spans = [{ kind: 'connector', from: 'lower-m1e1', to: 'lower-m2e1' }, { kind: 'connector', from: 'lower-m3e1', to: 'lower-m3e2' }];
+  s.part.additionalVoices = [{ voice: 2, name: 'Tenor 2', measures: lower.measures, spans: lower.spans }];
+  assert.equal(parseScore(s), s);
+  const all = shapes(draw(s));
+  assert.equal(all.filter(x => x.role === 'connector-arrow').length, 3, 'each connector has an arrowhead');
+  const lowerCapsules = all.filter(x => x.role?.startsWith('capsule') && x.eventId?.startsWith('lower-'));
+  assert.ok(lowerCapsules.some(x => x.eventId === 'lower-m2e1'), 'a connector between equal pitches starts a new capsule');
+  assert.equal(all.filter(x => /^rest-/.test(x.role ?? '') && x.eventId?.startsWith('lower-')).length, 0, 'the shared rest is drawn only by the first voice');
+  const toRest = all.filter(x => x.role === 'connector-arrow').find(x => x.eventId === 'lower-m3e1');
+  const restDot = all.find(x => /^rest-/.test(x.role ?? '') && x.eventId === 'm3e2');
+  assert.ok(toRest && restDot, 'the arrow leads to the first voice rest');
+  assert.ok(!all.some(x => x.role?.startsWith('capsule') && x.eventId === 'm3e2'), 'that rest continues the first voice capsule');
+  const underscore = s2 => shapes(draw(s2)).filter(x => x.role === 'lyric-continuation');
+  const joined = small([[[4, 60, 'Ah']], [[4, 60]]]);
+  joined.part.spans = [{ kind: 'connector', from: 'm1e1', to: 'm2e1' }];
+  assert.deepEqual(underscore(joined).map(x => x.kind), underscore(small([[[4, 60, 'Ah']], [[4, 60]]])).map(x => x.kind), 'a connector does not end a sustained syllable');
+  assert.ok(underscore(joined).length > 0);
+  assert.ok(shapes(draw(joined)).filter(x => x.role?.startsWith('capsule')).length === 2, 'but it does end the capsule');
+});
+
+test('a slur over exactly one tie chain replaces the chain arcs; bare chains keep one arc per tie', () => {
+  const s = small([[[2, 60, 'Ah'], [1, 60], [1, 60]], [[4, 60]]]);
+  const ties = [['m1e1', 'm1e2'], ['m1e2', 'm1e3'], ['m1e3', 'm2e1']].map(([from, to]) => ({ kind: 'tie', from, to }));
+  s.part.spans = ties;
+  const arcs = x => shapes(draw(x)).filter(shape => shape.role === 'tie' || shape.role === 'slur');
+  assert.equal(arcs(s).length, 3);
+  const slurred = structuredClone(s);
+  slurred.part.spans = [...ties, { kind: 'slur', from: 'm1e1', to: 'm2e1' }];
+  assert.deepEqual(arcs(slurred).map(a => a.role), ['slur']);
+});
+
+test('a short fermata draws the pointed arch with its dot; other values are rejected', () => {
+  const s = small([[[2, 60, 'la'], [2, 62, 'lo']]]);
+  s.part.measures[0].events[1].fermata = 'short';
+  const arch = shapes(draw(s)).find(x => x.role === 'fermata-arch');
+  assert.ok(arch && !arch.d.includes('A '), 'straight-sided, not a rounded arch');
+  assert.ok(shapes(draw(s)).some(x => x.role === 'fermata-dot'));
+  s.part.measures[0].events[1].fermata = 'long';
+  assert.throws(() => draw(s), /fermata/);
 });
 
 test('meter examples use the signature, mark each change once, and clear low lyrics', () => {

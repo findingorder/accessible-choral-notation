@@ -30,8 +30,9 @@ export interface ScoreEvent {
    * "parenthesized" draws the breath mark in parentheses, as marked in the source.
    */
   breathAfter?: boolean | 'parenthesized';
-  /** A hold on this note or rest, displayed above its capsule. */
-  fermata?: boolean;
+  /** A hold on this note or rest, displayed above its capsule. "short" is a
+   * brief hold, drawn as the traditional pointed (triangular) fermata. */
+  fermata?: boolean | 'short';
   /** An accent (>) on this sung note, displayed above its first dot. */
   accent?: boolean;
   /** A staccato on this sung note: a small dot above its capsule, centered over its dots. */
@@ -56,7 +57,10 @@ export interface Hairpin {
   text?: string;
 }
 export interface ScoreSpan {
-  kind: 'tie' | 'slur';
+  /** A connector is a straight black arrow from the end of one note's capsule to
+   * the start of the next note's capsule (user, Rutter Gloria Finale mm. 165-166);
+   * ACN does not yet define its musical meaning. */
+  kind: 'tie' | 'slur' | 'connector';
   from: string;
   to: string;
 }

@@ -50,7 +50,11 @@ interface VoicePlan { measures: MeasureLayout[]; lyrics: LyricSpan[] }
 interface SharedMeasure { positions: Map<number, number>; start: number; end: number; content: number; minimum: number; lyricOffset: number; pitches: { start: number; end: number; pitch: number }[]; /** Every voice rests throughout. */ resting: boolean }
 interface LayoutPass { prepare?: (plan: VoicePlan) => void; shared?: SharedMeasure[];
   /** Divisi: measures in which every voice rests, the only ones a multi-measure rest may merge. */
-  restingAll?: Set<number>; lyricOffsets?: Map<string, number>; lowerSpans?: Set<string>; lowerClearance?: Map<string, number> }
+  restingAll?: Set<number>;
+  /** Divisi: rests of a lower voice during which the first voice also rests, with that rest's row. They are drawn only by the first voice. */
+  sharedRests?: Map<string, number>;
+  /** Divisi: rests of the first voice that a lower voice's connector leads into; each continues the first voice's preceding capsule. */
+  joinedRests?: Set<string>; lyricOffsets?: Map<string, number>; lowerSpans?: Set<string>; lowerClearance?: Map<string, number> }
 /** Room between the last other-part stave standing alone and the first ACN staff. */
 const aloneStaffGap = 28;
 /** Fewer measures of rest than this stay as individual condensed measures (O Holy Night mm. 48-49). */
@@ -80,6 +84,12 @@ function wavyLine(x0: number, y0: number, x1: number, y1: number, amplitude: num
   const upper = edge(-stroke / 2), lower = edge(stroke / 2).reverse();
   return `M ${upper[0]} L ${[...upper.slice(1), ...lower].join(' L ')} Z`;
 }
+/** Space between a measure number and a dynamic moved beside it; widened from 2 so the dynamic stands apart (user, Star Carol m. 11'; provisional). */
+const numberDynamicGap = 8;
+/** Clearance between tempo/expression text and an arc or articulation beneath it (provisional). */
+const textArcGap = 2;
+/** Connector line stroke width, and its arrowhead's length and half-width (provisional). */
+const connectorWidth = 1.2, connectorArrowLength = 6, connectorArrowHalf = 2.5;
 /** Unstress cup (˘): width, depth, stroke, and gap above the capsule or the mark below it (provisional, about a tenuto's width). */
 const unstressWidth = 12, unstressDepth = 5, unstressStroke = 1.6, unstressGap = 3.5, unstressRoom = unstressGap + unstressDepth + unstressStroke / 2;
 /** Height that a note's articulations (staccato, tenuto, unstress, then accent, upward) add above its capsule. */
@@ -270,8 +280,33 @@ export function layoutMusic(input: AcnScore, p: LayoutSettings, measureText: Mea
     const m = v.part.measures.find(candidate => candidate.number === n)!;
     return m.events.length === 1 && m.events[0].kind === 'rest' && !m.events[0].fermata;
   })));
+  // A lower voice's arrow into a rest the first voice shares lands in the
+  // continuation of the first voice's capsule: that rest joins the capsule
+  // before it (user, Rutter Gloria Finale mm. 168, 176).
+  const joinedRests = new Set<string>();
+  for (const voice of voices.slice(1)) for (const span of voice.part.spans.filter(s => s.kind === 'connector')) {
+    const index = voice.part.measures.findIndex(m => m.events.some(e => e.id === span.to));
+    const rest = voice.part.measures[index]?.events.find(e => e.id === span.to);
+    if (!rest || rest.kind !== 'rest') continue;
+    const upper = voices[0].part.measures[index].events.find(e => value(e.onset) <= value(rest.onset) && value(e.onset) + value(e.duration) > value(rest.onset));
+    if (upper?.kind === 'rest') joinedRests.add(upper.id);
+  }
   const plans: VoicePlan[] = [];
-  for (const voice of voices) layoutVoice(voice, p, measureText, { prepare: plan => plans.push(plan), restingAll });
+  for (const voice of voices) layoutVoice(voice, p, measureText, { prepare: plan => plans.push(plan), restingAll, joinedRests });
+  // A lower voice resting while the first voice rests shows only the first
+  // voice's rest capsule (user, Rutter Gloria Finale mm. 168-169).
+  const sharedRests = new Map<string, number>();
+  for (const plan of plans.slice(1)) plan.measures.forEach((m, i) => {
+    const upper = plans[0].measures[i].events;
+    for (const e of m.events) {
+      if (e.event.kind !== 'rest') continue;
+      const start = value(e.event.onset), end = start + value(e.event.duration);
+      const overlapping = upper.filter(u => value(u.event.onset) < end && value(u.event.onset) + value(u.event.duration) > start);
+      const covered = overlapping.length && overlapping.every(u => u.event.kind === 'rest') &&
+        value(overlapping[0].event.onset) <= start && value(overlapping.at(-1)!.event.onset) + value(overlapping.at(-1)!.event.duration) >= end;
+      if (covered) sharedRests.set(e.event.id, overlapping[0].pitch);
+    }
+  });
   // Each voice contributes minimum distances between consecutive beat anchors.
   // The longest-path solution satisfies every voice without shifting simultaneous notes.
   const shared: SharedMeasure[] = plans[0].measures.map((_, i) => {
@@ -303,7 +338,7 @@ export function layoutMusic(input: AcnScore, p: LayoutSettings, measureText: Mea
   // Classify by simultaneous sounding pitch, not by voice number or score name.
   const lowerSpans = plans.map((plan, voice) => {
     const flat = plan.measures.flatMap(m => m.events);
-    return new Set(voices[voice].part.spans.filter(span => {
+    return new Set(voices[voice].part.spans.filter(span => span.kind !== 'connector').filter(span => {
       const from = flat.findIndex(e => e.event.id === span.from), to = flat.findIndex(e => e.event.id === span.to);
       return flat.slice(from, to + 1).some(e => e.event.kind === 'note' && plans.some((other, index) => index !== voice &&
         other.measures[plan.measures.indexOf(e.measure)].events.some(candidate => candidate.event.kind === 'note' && candidate.pitch > e.pitch &&
@@ -340,7 +375,7 @@ export function layoutMusic(input: AcnScore, p: LayoutSettings, measureText: Mea
   let rendered: PageScene[][] = [];
   for (let attempt = 0; attempt < 6; attempt++) {
     const lowerClearance = new Map<string, number>();
-    rendered = voices.map((voice, index) => layoutVoice(voice, p, measureText, { shared, lyricOffsets, lowerSpans: lowerSpans[index], lowerClearance, restingAll }));
+    rendered = voices.map((voice, index) => layoutVoice(voice, p, measureText, { shared, lyricOffsets, lowerSpans: lowerSpans[index], lowerClearance, restingAll, sharedRests: index ? sharedRests : undefined, joinedRests: index ? undefined : joinedRests }));
     let changed = false;
     for (const [key, offset] of lowerClearance) if (offset > (lyricOffsets.get(key) ?? 0) + 0.01) {
       lyricOffsets.set(key, offset); changed = true;
@@ -353,10 +388,10 @@ export function layoutMusic(input: AcnScore, p: LayoutSettings, measureText: Mea
   const lyricOwners = new Map<string, number>();
   plans.forEach((plan, i) => plan.lyrics.forEach(span => { if (!lyricOwners.has(lyricKey(span.first))) lyricOwners.set(lyricKey(span.first), i); }));
   const ownedLyrics = plans.map((plan, i) => new Set(plan.lyrics.filter(span => lyricOwners.get(lyricKey(span.first)) === i).map(span => span.first.event.id)));
-  const musical = (shape: Shape): boolean => !!shape.role && /^(capsule|sung-|rest-|word-divider|syllable-divider|sustain-divider|breath-(mark|paren)|fermata-|accent|staccato|tenuto|unstress|fall$|slur$|tie$|lyric|dynamic|hairpin|crescendo$|diminuendo$|tempo$|expression$|rehearsal(-box)?$)/.test(shape.role);
+  const musical = (shape: Shape): boolean => !!shape.role && /^(capsule|sung-|rest-|word-divider|syllable-divider|sustain-divider|breath-(mark|paren)|fermata-|accent|staccato|tenuto|unstress|fall$|slur$|tie$|connector(-arrow)?$|lyric|dynamic|hairpin|crescendo$|diminuendo$|tempo$|expression$|rehearsal(-box)?$)/.test(shape.role);
   for (const [pageIndex, page] of primary.entries()) {
     let all = rendered.flatMap((pages, voice) => pages[pageIndex].shapes.filter(shape =>
-      (voice === 0 || musical(shape)) && (!shape.role?.startsWith('lyric') || !shape.eventId || ownedLyrics[voice].has(shape.eventId))));
+      (voice === 0 || musical(shape)) && !(voice > 0 && shape.eventId && sharedRests.has(shape.eventId) && /^(capsule|rest-|multi-rest)/.test(shape.role ?? '')) && (!shape.role?.startsWith('lyric') || !shape.eventId || ownedLyrics[voice].has(shape.eventId))));
     // Merge a shared hairpin as a complete symbol, not as independent lines.
     // Voice-specific arc clearance can place copies at different heights.
     const sharedHairpins = new Map<string, Shape[]>();
@@ -386,6 +421,30 @@ export function layoutMusic(input: AcnScore, p: LayoutSettings, measureText: Mea
         for (const box of all) if (box.kind === 'rect' && box.role === 'dynamic-background' &&
             Math.abs(box.x + box.width / 2 - peer.x) < 1e-6 && Math.abs(box.y + box.height / 2 - oldY) < 1e-6) box.y += highest - oldY;
         peer.y = highest;
+      }
+    }
+    // Tempo or expression text that one voice moved beside a shared dynamic
+    // and onto its baseline may stay in the text row in another voice. Put
+    // every copy on the reconciled dynamic's baseline so they merge into one
+    // (user, Rutter Gloria Finale m. 163: f sonore).
+    type Text = Extract<Shape, {kind: 'text'}>;
+    const directionTexts = all.filter((shape): shape is Text => shape.kind === 'text' && (shape.role === 'tempo' || shape.role === 'expression'));
+    for (const text of directionTexts) {
+      const copies = directionTexts.filter(other => other.text === text.text && other.role === text.role && Math.abs(other.x - text.x) < 1e-6);
+      if (copies.length < 2) continue;
+      const dynamic = all.find((shape): shape is Text => shape.kind === 'text' && shape.role === 'dynamic' &&
+        all.some(b => b.kind === 'rect' && b.role === 'dynamic-background' && Math.abs(b.x + b.width / 2 - shape.x) < 1e-6 &&
+          Math.abs(b.y + b.height / 2 - shape.y) < 1e-6 && Math.abs(b.x + b.width + 4 - text.x) < 1e-6));
+      if (!dynamic) continue;
+      const aligned = dynamic.y + (dynamic.size - text.size) * 0.35;
+      // Only where a voice already placed it on that dynamic's baseline.
+      if (!copies.some(copy => Math.abs(copy.y - aligned) < 1e-6)) continue;
+      for (const copy of copies) {
+        const shift = aligned - copy.y;
+        if (Math.abs(shift) < 1e-6) continue;
+        for (const b of all) if (b.kind === 'rect' && b.role === `${copy.role}-background` && Math.abs(b.y + b.height / 2 - copy.y) < 1e-6 &&
+            b.x <= copy.x && b.x + b.width >= copy.x) b.y += shift;
+        copy.y = aligned;
       }
     }
     attachDynamicModifiers(all, measureText, p.serifFont);
@@ -491,11 +550,20 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   const capsuleInset = Math.max(p.capsuleHeight / 2, p.dotRadius + p.capsuleEndPadding);
   const capsuleFill = p.noteColorMode === 'pitch-based' ? '#d9d9d9' : '#bfbfbf';
   const wordDividerColor = p.noteColorMode === 'pitch-based' ? '#999999' : '#666666';
-  const breathSize = 3 * p.capsuleHeight, breathGap = 4;
-  const breathWidth = measureText(',', breathSize, p.serifFont);
-  // A parenthesized breath encloses the same comma in smaller parentheses.
-  const parenSize = 0.5 * breathSize, parenWidth = measureText('(', parenSize, p.serifFont);
-  const breathSpace = (e: { event: ScoreEvent }): number => e.event.breathAfter ?
+  // A breath is drawn as a short caesura: one slanted stroke rising to the
+  // right (user, replacing the comma). Height, slant, and stroke are provisional.
+  const breathGap = 4, caesuraHeight = 1.4 * p.capsuleHeight, caesuraStroke = 2;
+  const breathWidth = 0.45 * caesuraHeight + caesuraStroke;
+  // A parenthesized breath encloses the same stroke in parentheses as tall as it.
+  const parenSize = 1.1 * caesuraHeight, parenWidth = measureText('(', parenSize, p.serifFont);
+  // A breath directly before an ordinary rest is centered below that rest
+  // (user, Bogoroditse Devo m. 14), so it reserves no room after the note.
+  const breathRest = (e: EventLayout): EventLayout | undefined => {
+    if (!e.event.breathAfter) return undefined;
+    const next = flat[flat.indexOf(e) + 1];
+    return next && next.event.kind === 'rest' && !next.condensed && !next.multiRest ? next : undefined;
+  };
+  const breathSpace = (e: EventLayout): number => e.event.breathAfter && !breathRest(e) ?
     breathWidth + 2 * breathGap + (e.event.breathAfter === 'parenthesized' ? 2 * parenWidth : 0) : 0;
   if (p.systems > 1 && p.systemStep < staffHeight + 36) throw new Error('Music needs more space between systems for lyrics and markings. Increase systemStep or reduce systems/semitoneStep.');
   const flat: EventLayout[] = [];
@@ -561,6 +629,11 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   const barriers = flat.map((e, i) => i === 0 || !!flat[i - 1].event.breathAfter || (e.measure !== flat[i - 1].measure &&
     (e.measure.source.startRepeat || flat[i - 1].measure.source.repeatCount !== undefined ||
      score.repeatEndings.some(v => v.from.measure === e.measure.source.number))));
+  // A connector also ends its capsule, so one between notes at one pitch
+  // leaves a gap for its arrow (user, Rutter Gloria Finale mm. 173-174,
+  // divisi divergence); unlike a breath it does not end a sustained syllable.
+  const connectorTargets = new Set(score.part.spans.filter(s => s.kind === 'connector').map(s => s.to));
+  const capsuleBreaks = barriers.map((b, i) => b || connectorTargets.has(flat[i].event.id));
   const internalRest = new Set<EventLayout>();
   const multiRestFollowers = new Map<EventLayout, { multi: EventLayout; pitch: number }>();
   let lastPitch = firstNote.pitch;
@@ -587,11 +660,16 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
     }
     i = end;
   }
+  for (const e of flat) {
+    const row = pass.sharedRests?.get(e.event.id);
+    if (row !== undefined && !e.multiRest && !multiRestFollowers.has(e)) { e.pitch = row; internalRest.delete(e); }
+  }
+  for (const [i, e] of flat.entries()) if (pass.joinedRests?.has(e.event.id) && flat[i - 1]?.event.kind === 'note' && !e.multiRest && !e.condensed) internalRest.add(e);
   let group = -1;
   const groups: EventLayout[][] = [];
   for (const [i, e] of flat.entries()) {
     const previous = flat[i - 1];
-    const joined = previous && !barriers[i] && !previous.condensed && !e.condensed && previous.pitch === e.pitch &&
+    const joined = previous && !capsuleBreaks[i] && !previous.condensed && !e.condensed && previous.pitch === e.pitch &&
       ((previous.event.kind === e.event.kind) || internalRest.has(previous) || internalRest.has(e));
     if (!joined) { group++; groups.push([]); }
     e.group = group;
@@ -683,7 +761,7 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       const dot = e.dots[j];
       if (!dot.half || dot.edge) continue;
       const nextEvent = flat[i + 1];
-      const next = e.dots[j + 1] ?? (!barriers[i + 1] ? nextEvent?.dots[0] : undefined);
+      const next = e.dots[j + 1] ?? (!capsuleBreaks[i + 1] ? nextEvent?.dots[0] : undefined);
       // Two half dots of one beat face each other.
       if (next?.half && Math.floor(next.beat + 1e-9) === Math.floor(dot.beat + 1e-9)) { dot.edge = 'right'; next.edge = 'left'; }
       else {
@@ -1157,7 +1235,11 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
         // A held note sharing its capsule with earlier or later notes centers
         // over its own stretch of the capsule (Go Where I Send Thee m. 79).
         const overRest = held.event.kind === 'rest' && events.some(e => e.event.kind === 'note');
-        const heldLeft = held === events[0] ? left : held.dots[0].x - capsuleInset;
+        // A held note reached by ties holds the whole tied note: the stretch
+        // starts at the first note of its tie chain (user, Manz m. 38 "be").
+        let start = held;
+        for (let i = events.indexOf(held); i > 0 && score.part.spans.some(s => s.kind === 'tie' && s.from === events[i - 1].event.id && s.to === events[i].event.id); i--) start = events[i - 1];
+        const heldLeft = start === events[0] ? left : start.dots[0].x - capsuleInset;
         const heldRight = held === events.at(-1) ? right : held.dots.at(-1)!.x + capsuleInset;
         const x = overRest ? (held.dots[0].x + held.dots.at(-1)!.x) / 2 : (heldLeft + heldRight) / 2, radius = p.capsuleHeight;
         const bottom = y(first) - p.capsuleHeight / 2 - 7;
@@ -1165,7 +1247,10 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
         target.push({ kind: 'rect', x: x - radius - 2, y: bottom - radius - 2,
           width: 2 * radius + 4, height: radius + 4, fill: '#ffffff',
           opacity: p.lyricBackgroundOpacity, role: 'fermata-background', eventId });
-        target.push({ kind: 'path', d: `M ${x - radius} ${bottom} A ${radius} ${radius} 0 0 1 ${x + radius} ${bottom} L ${x + radius * 0.93} ${bottom} A ${radius * 0.93} ${radius * 0.76} 0 0 0 ${x - radius * 0.93} ${bottom} Z`,
+        // A short fermata is the traditional pointed (triangular) arch over its dot.
+        target.push({ kind: 'path', d: held.event.fermata === 'short'
+          ? `M ${x - radius} ${bottom} L ${x} ${bottom - radius} L ${x + radius} ${bottom} L ${x + radius * 0.84} ${bottom} L ${x} ${bottom - radius * 0.78} L ${x - radius * 0.84} ${bottom} Z`
+          : `M ${x - radius} ${bottom} A ${radius} ${radius} 0 0 1 ${x + radius} ${bottom} L ${x + radius * 0.93} ${bottom} A ${radius * 0.93} ${radius * 0.76} 0 0 0 ${x - radius * 0.93} ${bottom} Z`,
           fill: '#000000', role: 'fermata-arch', eventId });
         target.push(circle(x, bottom - radius * 0.2, radius * 0.2, '#000000', 'fermata-dot', eventId));
       }
@@ -1243,29 +1328,36 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
         fill: '#000000', role: 'accent', eventId: e.event.id });
     }
     if (e.event.breathAfter) {
-      const parenthesized = e.event.breathAfter === 'parenthesized';
+      const parenthesized = e.event.breathAfter === 'parenthesized', rest = breathRest(e);
       let x = e.dots.at(-1)!.x + capsuleInset + breathGap;
-      const mark = (text: string, size: number, dy: number, role: string): void => {
-        target.push({ kind: 'text', text, x, y: y(e) - dy, size, fontFamily: p.serifFont,
-          anchor: 'start', fill: '#000000', role, eventId: e.event.id });
+      // The stroke's middle is level with its capsule's middle (user); below a
+      // following rest it starts breathGap under the rest's capsule.
+      let cy = y(e);
+      if (rest) {
+        x = (rest.dots[0].x + rest.dots.at(-1)!.x) / 2 - (breathWidth + (parenthesized ? 2 * parenWidth : 0)) / 2;
+        cy = y(rest) + p.capsuleHeight / 2 + breathGap + caesuraHeight / 2;
+      }
+      // A parenthesis's ink centers about a tenth of an em below its text center.
+      const paren = (text: string): void => {
+        target.push({ kind: 'text', text, x, y: cy - 0.1 * parenSize, size: parenSize, fontFamily: p.serifFont,
+          anchor: 'start', fill: '#000000', role: 'breath-paren', eventId: e.event.id });
       };
-      // Align the parentheses with the comma's ink, which hangs below its
-      // baseline; a parenthesis's ink centers about a quarter em above its own.
-      const parenDy = breathSize * (0.35 - 0.15) - parenSize * 0.25;
-      if (parenthesized) { mark('(', parenSize, parenDy, 'breath-paren'); x += parenWidth; }
-      mark(',', breathSize, breathSize * 0.35, 'breath-mark');
-      if (parenthesized) { x += breathWidth; mark(')', parenSize, parenDy, 'breath-paren'); }
+      if (parenthesized) { paren('('); x += parenWidth; }
+      const x0 = x + caesuraStroke / 2, x1 = x + breathWidth - caesuraStroke / 2;
+      target.push({ ...line(x0, cy + caesuraHeight / 2, x1, cy - caesuraHeight / 2, '#000000', caesuraStroke, 'breath-mark'), eventId: e.event.id });
+      if (parenthesized) { x += breathWidth; paren(')'); }
     }
   }
   // White rest dividers align to measure beat groups, never to capsule-relative counts.
   for (const m of measures) {
-    if (meterBeats(m.source) % 4 !== 0) continue;
+    // 12/8 rests are grouped by the dotted group dividers instead.
+    if (meterBeats(m.source) % 4 !== 0 || (m.source.meter.numerator === 12 && m.source.meter.denominator === 8 && meterBeats(m.source) === 12)) continue;
     const dots = m.events.flatMap(e => e.dots.map(dot => ({ e, dot })));
     for (let i = 1; i < dots.length; i++) {
       const a = dots[i - 1], b = dots[i];
       if (b.dot.beat > 0 && b.dot.beat % 4 === 0 && a.e.event.kind === 'rest' && b.e.event.kind === 'rest' && a.e.group === b.e.group) {
         const x = (a.dot.x + b.dot.x) / 2;
-        shapes(m.system).push(line(x, y(b.e) - p.capsuleHeight / 2, x, y(b.e) + p.capsuleHeight / 2, '#ffffff', 1.5, 'rest-divider'));
+        shapes(m.system).push({ ...line(x, y(b.e) - p.capsuleHeight / 2, x, y(b.e) + p.capsuleHeight / 2, '#ffffff', 1.5, 'rest-divider'), eventId: b.e.event.id });
       }
       // A sung note held across a four-beat group, or continued there without
       // a new syllable, gets the same white divider (user, Go Where I Send
@@ -1366,13 +1458,17 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   // Twelve ACN beats are displayed as two six-beat groups within the
   // original numbered measure. Put the divider between dot columns.
   const subdivided = (m: MeasureLayout): boolean => meterBeats(m.source) === 12 && beats(m.source.duration) === 12;
-  const subdivisionX = (m: MeasureLayout): number => {
+  const subdivisionX = (m: MeasureLayout, at = 6): number => {
     const dots = m.events.flatMap(e => e.dots);
-    const before = dots.filter(dot => dot.beat < 6), after = dots.filter(dot => dot.beat >= 6);
+    const before = dots.filter(dot => dot.beat < at), after = dots.filter(dot => dot.beat >= at);
     return before.length && after.length
       ? (Math.max(...before.map(dot => dot.x)) + Math.min(...after.map(dot => dot.x))) / 2
-      : m.x + m.width / 2;
+      : m.x + m.width * at / 12;
   };
+  // In 12/8 each six-beat half is two dotted-quarter groups of three: a
+  // shorter dotted line, two staff spaces (four semitones) short of the top
+  // and bottom lines, divides them (user, O Holy Night mm. 34-45).
+  const compoundTwelve = (m: MeasureLayout): boolean => subdivided(m) && m.source.meter.numerator === 12 && m.source.meter.denominator === 8;
   /** A metronome mark: an ACN capsule of the tempo unit's beats, "=" and its rate. Returns its left edge. */
   const drawMetronome = (target: Shape[], mark: { unit: Rational; bpm: number }, centerY: number, place: (total: number) => number): number => {
     const count = value(mark.unit) / beatUnit;
@@ -1398,6 +1494,10 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       const right = m.x + m.width;
       // A dotted line, so the half-measure grouping is not read as a barline.
       if (subdivided(m)) target.push({ ...(line(subdivisionX(m), top, subdivisionX(m), bottom, '#999999', 2 * p.barLineWidth, 'subdivision-barline') as Extract<Shape, {kind: 'line'}>), dash: `${2 * p.barLineWidth} ${4 * p.barLineWidth}`, measureNumber: m.source.number });
+      if (compoundTwelve(m) && !m.events.some(e => e.condensed || e.multiRest)) for (const at of [3, 9]) {
+        const x = subdivisionX(m, at), inset = 4 * p.semitoneStep * system.scale;
+        target.push({ ...(line(x, top + inset, x, bottom - inset, '#999999', 2 * p.barLineWidth, 'group-divider') as Extract<Shape, {kind: 'line'}>), dash: `${2 * p.barLineWidth} ${4 * p.barLineWidth}`, measureNumber: m.source.number });
+      }
       if (m.source.endBarline !== 'end' || m.source.repeatCount) bar(right);
       if (m.source.startRepeat) {
         bar(m.x + 1, 2.5); bar(m.x + 5);
@@ -1589,6 +1689,21 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       const boxes = labels.map(backingOf);
       if (startDynamic) left = backingOf(startDynamic).x + backingOf(startDynamic).width + 4;
       if (endDynamic) right = backingOf(endDynamic).x - 4;
+      // Otherwise a hairpin spans whole capsules: one starting on a capsule's
+      // first note begins at the capsule's left end, and one ending where the
+      // next capsule begins stops at the right end of the capsule before (user,
+      // Star Carol mm. 11'-12', crescendo over "hem ... and").
+      const eventAt = (position: ScorePosition): EventLayout | undefined => {
+        const m = measures.find(m => m.source.number === position.measure)!;
+        return m.events.find(e => beats(e.event.onset) === beats(position.onset));
+      };
+      const opensCapsule = (e: EventLayout | undefined): e is EventLayout => !!e && groups[e.group][0] === e;
+      const startEvent = eventAt(h.from), endEvent = eventAt(h.to);
+      if (startsHere && !startDynamic && opensCapsule(startEvent) && startEvent.measure.system === system) left = startEvent.dots[0].x - capsuleInset;
+      if (endsHere && !endDynamic && opensCapsule(endEvent) && endEvent.group > 0) {
+        const before = groups[endEvent.group - 1].at(-1)!;
+        if (before.measure.system === system && before.event.kind === 'note') right = before.dots.at(-1)!.x + capsuleInset;
+      }
       if (right <= left) continue;
       const opening = (time: number): number => {
         const progress = (time - from) / (to - from);
@@ -1629,9 +1744,40 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
   // A slur enclosing a tie and sharing its first or last note already covers
   // it: draw one arc, not two (Star Carol m70 "Ma-ry!" slurred through its tie
   // into m71; m6' "glo-ry," slurred from the tied "glo").
+  // A slur over exactly one chain of ties (every consecutive note pair it
+  // spans is tied) replaces the whole chain's arcs with its single arc (user,
+  // Rutter Gloria Finale mm. 167-168, 175-176: one arc, not two or three).
+  const tied = new Set(score.part.spans.filter(s => s.kind === 'tie').map(s => `${s.from}>${s.to}`));
+  const tieChainSlur = (o: ScoreSpan): boolean => o.kind === 'slur' &&
+    flat.slice(eventIndex.get(o.from)!, eventIndex.get(o.to)!).every((e, i) => tied.has(`${e.event.id}>${flat[eventIndex.get(o.from)! + i + 1].event.id}`));
   const coveredTie = (t: ScoreSpan): boolean => t.kind === 'tie' && score.part.spans.some(o => o.kind === 'slur' &&
-    eventIndex.get(o.from)! <= eventIndex.get(t.from)! && eventIndex.get(o.to)! >= eventIndex.get(t.to)! && (o.from === t.from || o.to === t.to));
-  const spans = score.part.spans.filter(s => !coveredTie(s)).sort((a, b) =>
+    eventIndex.get(o.from)! <= eventIndex.get(t.from)! && eventIndex.get(o.to)! >= eventIndex.get(t.to)! && (o.from === t.from || o.to === t.to || tieChainSlur(o)));
+  // Connectors (user, Rutter Gloria Finale mm. 165-166): a straight black
+  // line from the end of one capsule to the start of the next, through their
+  // centers, with an arrowhead at the second capsule. Across a system break
+  // each half runs to the system edge.
+  const connector = (system: SystemLayout, x1: number, y1: number, x2: number, y2: number, eventId: string, arrow: boolean): void => {
+    const length = Math.hypot(x2 - x1, y2 - y1);
+    if (x2 <= x1 || length === 0) return;
+    const ux = (x2 - x1) / length, uy = (y2 - y1) / length, head = arrow ? Math.min(connectorArrowLength, length) : 0;
+    const bx = x2 - ux * head, by = y2 - uy * head;
+    shapes(system).push({ ...line(x1, y1, bx + ux * 0.5, by + uy * 0.5, '#000000', connectorWidth, 'connector'), eventId });
+    if (arrow) shapes(system).push({ kind: 'path', d: `M ${x2} ${y2} L ${bx - uy * connectorArrowHalf} ${by + ux * connectorArrowHalf} L ${bx + uy * connectorArrowHalf} ${by - ux * connectorArrowHalf} Z`,
+      fill: '#000000', role: 'connector-arrow', eventId });
+  };
+  for (const span of score.part.spans.filter(s => s.kind === 'connector')) {
+    const from = flat[eventIndex.get(span.from)!], to = flat[eventIndex.get(span.to)!];
+    // A rest drawn by the first voice inside its capsule is pointed at its first dot.
+    const x1 = from.dots.at(-1)!.x + capsuleInset, y1 = y(from), y2 = y(to);
+    const x2 = to.dots[0].x - (pass.sharedRests?.has(to.event.id) ? p.dotRadius + 2 : capsuleInset);
+    if (from.measure.system === to.measure.system) connector(from.measure.system, x1, y1, x2, y2, span.from, true);
+    else {
+      const mid = (y1 + y2) / 2;
+      connector(from.measure.system, x1, y1, from.measure.system.right, mid, span.from, false);
+      connector(to.measure.system, to.measure.system.left, mid, x2, y2, span.to, true);
+    }
+  }
+  const spans = score.part.spans.filter(s => s.kind !== 'connector' && !coveredTie(s)).sort((a, b) =>
     (eventIndex.get(a.to)! - eventIndex.get(a.from)!) - (eventIndex.get(b.to)! - eventIndex.get(b.from)!));
   for (const span of spans) {
     const covered = flat.slice(eventIndex.get(span.from)!, eventIndex.get(span.to)! + 1);
@@ -2068,8 +2214,8 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       const word = modifier.find(shape => shape.kind === 'text');
       const extent = word ? { ...glyph, left: box(word)!.left - 2, top: Math.min(glyph.top, box(word)!.top), bottom: Math.max(glyph.bottom, box(word)!.bottom) } : glyph;
       for (const n of numbers) {
-        if (n.left < extent.right && n.right + 2 > extent.left && n.top < extent.bottom && n.bottom > extent.top) {
-          const shift = n.right + 2 - extent.left;
+        if (n.left < extent.right && n.right + numberDynamicGap > extent.left && n.top < extent.bottom && n.bottom > extent.top) {
+          const shift = n.right + numberDynamicGap - extent.left;
           label.x += shift; backing.x += shift;
           for (const shape of modifier) if (shape.kind === 'text' || shape.kind === 'rect') shape.x += shift;
           break;
@@ -2118,6 +2264,36 @@ function layoutVoice(input: AcnScore, p: LayoutSettings, measureText: MeasureTex
       placed.push(box(text)!);
     }
     page.shapes = [...page.shapes.filter(shape => !texts.includes(shape as never)), ...texts];
+  }
+  // Tempo and expression text above the staff rises just clear of any upper
+  // arc or articulation beneath it (user, Rutter Gloria m. 218 "allargando"
+  // over a slur and accent).
+  for (const system of systems) {
+    const page = pages[system.page - 1], arcs = arcBounds.get(system) ?? [];
+    const marks = page.shapes.filter(shape => /^(accent|staccato|tenuto|unstress)$/.test(shape.role ?? '')).map(shape => box(shape)!).filter(Boolean);
+    for (const text of page.shapes.filter((shape): shape is Extract<Shape, { kind: 'text' }> => shape.kind === 'text' &&
+        (shape.role === 'tempo' || shape.role === 'expression') && shape.y < system.top && shape.y > system.top - 60)) {
+      const b = box(text)!;
+      const tops = [
+        ...arcs.filter(a => a.curve && a.left < b.right && a.right > b.left).map(a => curveTop(a.curve!, Math.max(a.left, b.left), Math.min(a.right, b.right))),
+        ...marks.filter(m => m.left < b.right && m.right > b.left && m.top < b.bottom + textArcGap && m.bottom > b.top && m.top > system.top - 60).map(m => m.top),
+      ];
+      const shift = Math.min(0, Math.min(...tops) - textArcGap - b.bottom);
+      if (!tops.length || shift >= 0) continue;
+      for (const backing of page.shapes) if (backing.kind === 'rect' && backing.role === `${text.role}-background` &&
+          Math.abs(backing.y + backing.height / 2 - text.y) < 1e-6 && backing.x <= b.left && backing.x + backing.width >= b.left) backing.y += shift;
+      // A dynamic whose baseline the text shares rises with it (Gloria
+      // Finale m. 163: f sonore over the slur).
+      for (const backing of page.shapes.filter((shape): shape is Extract<Shape, { kind: 'rect' }> => shape.kind === 'rect' && shape.role === 'dynamic-background' &&
+          Math.abs(shape.x + shape.width + 4 - b.left) < 1e-6)) {
+        const label = page.shapes.find((shape): shape is Extract<Shape, { kind: 'text' }> => shape.kind === 'text' && shape.role === 'dynamic' &&
+          Math.abs(shape.x - (backing.x + backing.width / 2)) < 1e-6 && Math.abs(shape.y - (backing.y + backing.height / 2)) < 1e-6);
+        if (!label || Math.abs(label.y + (label.size - text.size) * 0.35 - text.y) > 1e-6) continue;
+        const modifier = label.dynamicId ? page.shapes.filter(shape => shape.dynamicId === label.dynamicId && shape !== label && shape !== backing) : [];
+        for (const shape of [label, backing, ...modifier]) if (shape.kind === 'text' || shape.kind === 'rect') shape.y += shift;
+      }
+      text.y += shift;
+    }
   }
   // A word qualifying a hairpin ("molto") is centered above its first
   // segment, wherever earlier passes left the wedge (user, Rutter Gloria

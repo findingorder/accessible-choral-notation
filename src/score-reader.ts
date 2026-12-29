@@ -37,7 +37,7 @@ export function parseScore(value: unknown): AcnScore {
       requireValue(e && ['note', 'rest'].includes(e.kind) && typeof e.id === 'string' && e.id && !ids.has(e.id), `measure ${m.number} event identity`);
       ids.add(e.id);
       requireValue(e.breathAfter === undefined || (e.kind === 'note' && (typeof e.breathAfter === 'boolean' || e.breathAfter === 'parenthesized')), `event ${e.id}: breathAfter must be a boolean or "parenthesized" on a sung note`);
-      requireValue(e.fermata === undefined || typeof e.fermata === 'boolean', `event ${e.id}: fermata must be a boolean`);
+      requireValue(e.fermata === undefined || typeof e.fermata === 'boolean' || e.fermata === 'short', `event ${e.id}: fermata must be a boolean or "short"`);
       requireValue(e.accent === undefined || (e.kind === 'note' && typeof e.accent === 'boolean'), `event ${e.id}: accent must be a boolean on a sung note`);
       requireValue(e.staccato === undefined || (e.kind === 'note' && typeof e.staccato === 'boolean'), `event ${e.id}: staccato must be a boolean on a sung note`);
       requireValue(e.tenuto === undefined || (e.kind === 'note' && typeof e.tenuto === 'boolean'), `event ${e.id}: tenuto must be a boolean on a sung note`);
@@ -73,9 +73,11 @@ export function parseScore(value: unknown): AcnScore {
   requireValue(Array.isArray(score.part.spans), 'missing spans');
   const events = score.part.measures.flatMap(m => m.events);
   for (const span of score.part.spans) {
-    requireValue(span && ['tie', 'slur'].includes(span.kind) && ids.has(span.from) && ids.has(span.to), 'invalid span endpoint');
+    requireValue(span && ['tie', 'slur', 'connector'].includes(span.kind) && ids.has(span.from) && ids.has(span.to), 'invalid span endpoint');
     const from = events.findIndex(e => e.id === span.from), to = events.findIndex(e => e.id === span.to);
-    requireValue(from < to && events[from].kind === 'note' && events[to].kind === 'note', 'span must connect notes in forward order');
+    // A connector may lead from a sung note to a rest (user, Rutter Gloria Finale m. 168).
+    requireValue(from < to && events[from].kind === 'note' && (events[to].kind === 'note' || span.kind === 'connector'), 'span must connect notes in forward order');
+    if (span.kind === 'connector') requireValue(to === from + 1, 'connector must join consecutive notes');
     if (span.kind === 'tie') requireValue(to === from + 1 && events[from].pitch!.midi === events[to].pitch!.midi, 'tie must connect consecutive notes at the same pitch');
   }
   requireValue(Array.isArray(score.repeatEndings), 'missing repeatEndings');

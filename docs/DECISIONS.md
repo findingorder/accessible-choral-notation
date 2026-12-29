@@ -476,3 +476,9 @@ Affected hairpins: Gloria mm. 199, 211, 250–251 and 254; No Small Wonder page 
 **Decision:** The user asked how to notate a de-emphasized syllable (Rutter Gloria m. 77, "vo-lun-TA-tis.") and asked to see the unstress mark in the score. New semantic flag `unstress: true` on sung events, validated as a boolean. It is drawn as a small black cup, open at the top (12 × 5 units, about a tenuto's width), centered over the note's dots. Articulations stack upward: staccato, tenuto, unstress, accent. Size and gap are provisional, pending the user's review.
 
 **Consequence:** Gloria mm. 77 and 123 "tis." and mm. 169 and 177 "bi" carry the mark in both voices. No other score uses it.
+
+## D-072 — Breath marks drawn as short caesuras
+
+**Decision (user, 2026-12-13):** Every breath mark (`breathAfter`), including parenthesized ones, is drawn as a short caesura: a single black stroke slanting up to the right, in place of the large black comma of D-021. Placement and semantics are unchanged: it follows its capsule (or sits below a directly following rest), ends the capsule, reserves room, and sounds as a breath in MIDI.
+
+**Consequence:** Only breath commas change; no other text is affected. Scores are re-rendered only when the user works on them (re-rendered: Bogoroditse Devo, O Holy Night, No Small Wonder; Manz and Tallis still show commas until next rendered).
